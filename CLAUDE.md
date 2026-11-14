@@ -1,0 +1,54 @@
+# Meal Planner - project notes for Claude
+
+Side project: weekly dinner plans built from what's on sale at the user's Kroger
+(Auburn store, location 01100260), with a combined shopping list. Original design
+notes live in the Google Doc "On sale recipes app".
+
+## Files
+- `fetch_sales.py` - Stages 1-3. Sweeps the Kroger Products API across ~20 ingredient
+  terms, keeps items where promo < regular, normalizes each product with Claude
+  (specific name / base name / role: main, side, staple), saves to `meal_planner.db`.
+  Keyword exclusions (EXCLUDE_WORDS) also run after Claude as a safety net.
+- `make_plan.py` - Stages 4-6. Default `--source web`: Claude (web_search server tool)
+  picks N dinners with different on-sale mains and returns 4 recipe URLs each; we fetch
+  each page with an honest User-Agent and read its schema.org Recipe JSON-LD (image,
+  time, servings, ingredients). Sites that 403 are stored in the `blocked_sites` table
+  and passed to Claude next time; unfilled mains get one more search round, then
+  Spoonacular fills any gap. `--source spoonacular` is the old path (complexSearch +
+  informationBulk; its recipes are almost all Foodista). Then Claude turns ingredients
+  into a store-quantity shopping list matched to sale products. Writes `meal_plan.md`
+  with recipe photos.
+- `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID, SPOONACULAR_API_KEY,
+  ANTHROPIC_API_KEY, ANTHROPIC_MODEL. Never print or commit these.
+
+## Conventions
+- Standard library only (no pip installs) - the user isn't an engineer; keep setup trivial.
+- Windows machine. Run with `python fetch_sales.py` then `python make_plan.py`.
+- Spoonacular free tier = 50 points/day (the API's 402 says so); a spoonacular run is
+  roughly 10-15. Web runs use none unless a slot falls back.
+- Don't try to get past sites that block automated reading (no browser-spoofing
+  headers) - skip and remember them instead.
+
+## Where we left off (Nov 13, 2026)
+Both scripts run end-to-end on real data and produce a usable plan. Fixes from the
+first real run:
+1. Claude replies were truncated (Haiku 5.5 thinks by default and used up max_tokens),
+   so whole batches silently fell back to keyword rules. `call_claude` now sends
+   effort "low", max_tokens 16000, and warns if a reply hits the cap.
+2. Burger patties, marinated/seasoned fish (cajun, blackened, pesto), combo packs and
+   jarred roasted peppers were counted as plain mains/sides - and as the cheapest package
+   they won sale matches. Excluded in the prompt and EXCLUDE_WORDS.
+3. Shopping-list prompt: plain item names, broth/pesto are not "pantry", and labeled
+   swaps for pasta shape / canned-tomato style so they get the sale price.
+
+4. Recipes now come from the web (see Files) because Spoonacular's catalog is
+   ~90% Foodista with a fake 45-min time on everything. Edamam was considered and
+   rejected: no free plan, no caching allowed, attribution required.
+
+Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon) with
+no side dish; dinners change every run since Claude re-searches.
+
+## Backlog
+- Compare sale prices per unit/oz, not per package
+- Dietary preferences and household size settings
+- Basic UI

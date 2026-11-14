@@ -1,0 +1,4 @@
+.env
+*.db
+__pycache__/
+meal_plan.md
