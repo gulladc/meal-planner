@@ -16,7 +16,7 @@ Opts:  python make_plan.py --dinners 4 --servings 2
        python make_plan.py --source spoonacular
 
 Writes meal_plan.md next to this script and saves the plan in the meal_plans table.
-Spoonacular cost: roughly 10-15 points per spoonacular run (free tier = 150/day).
+Spoonacular cost: roughly 10-15 points per spoonacular run (free tier = 50/day).
 Web search cost: about 1 cent per search, ~5-10 searches per run.
 """
 
@@ -164,8 +164,7 @@ On-sale mains, best deals first: {mains}
 On-sale sides and produce: {sides}
 On-sale staples: {staples}
 
-Pick {n} dinners, each built around a DIFFERENT main from the list (go in list order; \
-skip a main only if you can't find a good recipe). Each must be a complete, well-liked \
+Pick {n} dinners, {pick_rule}. Each must be a complete, well-liked \
 dinner a home cook would make on a weeknight - a real main course, not an appetizer, \
 dip, soup starter or snack. Prefer recipes that also use the on-sale sides, and keep \
 the week varied (different cuisines and cooking methods). The main must be bought raw \
@@ -311,23 +310,34 @@ def uses_raw_main(recipe: dict, main: str) -> bool:
         PRECOOKED.search(x.lower().replace("uncooked", "")) for x in hits)
 
 
-def pick_dinners_web(sales: list, n: int) -> list:
+def pick_dinners_web(sales: list, n: int, per_main: int = 1) -> list:
     """Claude picks the dinners and finds recipe pages; we keep the first URL per
     dinner whose recipe card loads and really uses the raw main. Mains that end up
-    with no usable page get one more search round."""
+    with no usable page get one more search round. per_main: dinners allowed per main
+    (2 when offering extra options to choose from)."""
     def bases(role):
         return ", ".join(sorted({s["base_ingredient"] for s in sales if s["role"] == role}))
+
+    def uses(main):
+        return sum(1 for p in picks if p["main"] == main)
     blocked = load_blocked_sites()
     print(f"Mains on sale: {', '.join(main_order(sales))}")
+    pick_rule = (
+        "each built around a DIFFERENT main from the list (go in list order; skip a main "
+        "only if you can't find a good recipe)" if per_main == 1 else
+        f"using the mains from the list, at most {per_main} per main (use every main once "
+        "before doubling up, best deals first); dinners on the same main must be clearly "
+        "different dishes")
 
     picks = []
     for round_ in range(2):
-        mains = [m for m in main_order(sales) if not any(p["main"] == m for p in picks)]
+        mains = [m for m in main_order(sales) if uses(m) < per_main]
         wanted = n - len(picks)
         if wanted <= 0 or not mains:
             break
         prompt = WEB_PROMPT.format(mains=", ".join(mains), sides=bases("side") or "none",
                                    staples=bases("staple") or "none", n=wanted,
+                                   pick_rule=pick_rule,
                                    blocked=", ".join(sorted(blocked)) or "none yet")
         print("Asking Claude to find recipes on the web..." if round_ == 0 else
               f"Searching again for {wanted} more dinner(s)...")
@@ -343,11 +353,11 @@ def pick_dinners_web(sales: list, n: int) -> list:
             if not isinstance(row, dict) or row.get("main") not in mains:
                 continue
             main = row["main"]
-            if len(picks) >= n or any(p["main"] == main for p in picks):
+            if len(picks) >= n or uses(main) >= per_main:
                 continue
             for url in row.get("urls") or []:
                 if (not isinstance(url, str) or "foodista.com" in url
-                        or site_of(url) in blocked):
+                        or site_of(url) in blocked or any(p["id"] == url for p in picks)):
                     continue
                 recipe, problem = read_recipe_page(url)
                 if recipe and not uses_raw_main(recipe, main):
@@ -642,6 +652,39 @@ def pick_dinners(sales: list, n: int, api_key: str, skip=()) -> list:
     return picks
 
 
+def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1) -> list:
+    """Web recipes first (if Claude is set up), Spoonacular for any gap."""
+    plan = []
+    if source == "web":
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            plan = pick_dinners_web(sales, n, per_main)
+        else:
+            print("No ANTHROPIC_API_KEY - using Spoonacular for recipes.")
+
+    if len(plan) < n:
+        if plan:
+            print(f"\nFilling {n - len(plan)} more dinner(s) from Spoonacular...")
+        api_key = require_env("SPOONACULAR_API_KEY")
+        try:
+            picks = pick_dinners(sales, n - len(plan), api_key,
+                                 skip={p["main"] for p in plan})
+            if picks:
+                details = recipe_details([p["id"] for p in picks], api_key)
+                plan += [dict(details.get(p["id"], {}), **p) for p in picks]
+        except RuntimeError as e:
+            # Usually the daily points limit; go ahead with the dinners we have
+            print(f"  ! Spoonacular unavailable: {e}")
+    return plan
+
+
+def make_shopping_list(plan: list, sales: list, servings: int) -> list:
+    print("\nBuilding shopping list...")
+    shopping = build_shopping_list_claude(plan, sales, servings)
+    if shopping is None:
+        shopping = build_shopping_list(plan, sales, servings)
+    return shopping
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build a meal plan from this week's sales.")
     parser.add_argument("--dinners", type=int, default=5)
@@ -654,33 +697,10 @@ def main() -> None:
     location_id = require_env("KROGER_LOCATION_ID")
     sales = load_sales(location_id)
 
-    plan = []
-    if args.source == "web":
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            plan = pick_dinners_web(sales, args.dinners)
-        else:
-            print("No ANTHROPIC_API_KEY - using Spoonacular for recipes.")
-
-    if len(plan) < args.dinners:
-        if plan:
-            print(f"\nFilling {args.dinners - len(plan)} more dinner(s) from Spoonacular...")
-        api_key = require_env("SPOONACULAR_API_KEY")
-        try:
-            picks = pick_dinners(sales, args.dinners - len(plan), api_key,
-                                 skip={p["main"] for p in plan})
-            if picks:
-                details = recipe_details([p["id"] for p in picks], api_key)
-                plan += [dict(details.get(p["id"], {}), **p) for p in picks]
-        except RuntimeError as e:
-            # Usually the daily points limit; go ahead with the dinners we have
-            print(f"  ! Spoonacular unavailable: {e}")
+    plan = find_dinners(sales, args.dinners, args.source)
     if not plan:
         sys.exit("Couldn't find usable recipes for this week's mains.")
-
-    print("\nBuilding shopping list...")
-    shopping = build_shopping_list_claude(plan, sales, args.servings)
-    if shopping is None:
-        shopping = build_shopping_list(plan, sales, args.servings)
+    shopping = make_shopping_list(plan, sales, args.servings)
 
     out_path = HERE / "meal_plan.md"
     write_markdown(plan, shopping, args.servings, out_path)

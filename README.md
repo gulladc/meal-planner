@@ -12,7 +12,7 @@ Weekly meal plans built from what's on sale at your Kroger.
 - [x] **Stages 4-6:** `make_plan.py` picks dinners (web recipes via Claude, Spoonacular fallback), builds the shopping list -> `meal_plan.md`
 - [ ] Compare prices per unit, not per package
 - [ ] Dietary preferences / household settings
-- [ ] Basic UI
+- [x] Basic UI: `planner_app.py` - pick dinners in your browser, get the list + savings
 
 ## Setup (Windows)
 
@@ -38,7 +38,20 @@ Output goes to `meal_planner.db` (tables `sale_items`, `meal_plans`). Rows with 
 empty `ingredient_name` are prepared/non-cooking products to skip during recipe matching.
 To browse it, use DB Browser for SQLite (sqlitebrowser.org).
 
-Then build the plan:
+Then pick your dinners in the browser (recommended):
+
+```
+python planner_app.py              # opens http://localhost:8765
+python planner_app.py --options 10
+```
+
+It shows about 8 dinner options with photos (up to 2 per on-sale main). Tick the ones
+you want, set servings, click **Build my list**: you get the shopping list and how much
+the sales save you, with a Print button. Options are saved and reused until you run
+`fetch_sales.py` again; **Find new options** searches again (a few cents). Close it with
+Ctrl+C in the terminal.
+
+Or build a plan straight to a file, no choosing:
 
 ```
 python make_plan.py                          # 5 dinners, 4 servings

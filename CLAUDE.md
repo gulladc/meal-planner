@@ -18,6 +18,9 @@ notes live in the Google Doc "On sale recipes app".
   informationBulk; its recipes are almost all Foodista). Then Claude turns ingredients
   into a store-quantity shopping list matched to sale products. Writes `meal_plan.md`
   with recipe photos.
+- `planner_app.py` - local web page (stdlib http.server, 127.0.0.1:8765). Finds ~8
+  options via `find_dinners(per_main=2)`, caches them in `dinner_options` keyed by the
+  sales' fetched_at, user ticks dinners -> `make_shopping_list` -> list page + meal_plan.md.
 - `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID, SPOONACULAR_API_KEY,
   ANTHROPIC_API_KEY, ANTHROPIC_MODEL. Never print or commit these.
 
@@ -45,10 +48,13 @@ first real run:
    ~90% Foodista with a fake 45-min time on everything. Edamam was considered and
    rejected: no free plan, no caching allowed, attribution required.
 
+5. Savings total (sale_units from Claude) on the list, and `planner_app.py` for choosing
+   dinners. Repo is under git (.env, *.db, meal_plan.md ignored).
+
 Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon) with
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
 - Compare sale prices per unit/oz, not per package
 - Dietary preferences and household size settings
-- Basic UI
+- Side dishes for protein-only dinners (user deferred)
