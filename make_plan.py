@@ -108,6 +108,50 @@ def discount(item) -> float:
     return 1 - item["promo_price"] / item["regular_price"]
 
 
+# Kroger sizes look like "16 oz", "12oz", "14 onz", "1/2 gal", "5 lbr", "750 ml",
+# "4 sticks / 16 oz". Everything becomes oz (weight), fl oz (liquid) or ct (count).
+SIZE_UNITS = {"lb": ("oz", 16), "lbs": ("oz", 16), "lbr": ("oz", 16), "pound": ("oz", 16),
+              "pounds": ("oz", 16), "oz": ("oz", 1), "onz": ("oz", 1), "ounce": ("oz", 1),
+              "ounces": ("oz", 1), "fl oz": ("fl oz", 1), "gal": ("fl oz", 128),
+              "gallon": ("fl oz", 128), "ml": ("fl oz", 1 / 29.5735), "l": ("fl oz", 33.814),
+              "liter": ("fl oz", 33.814), "ct": ("ct", 1), "count": ("ct", 1)}
+SIZE_RE = re.compile(r"(\d+(?:\.\d+)?(?:/\d+)?)\s*(fl\.?\s*oz|lbs?|lbr|pounds?|onz|oz|ounces?"
+                     r"|gal(?:lon)?|ml|l|liter|ct|count)\b", re.I)
+
+
+def package_size(size: str):
+    """(amount, unit) with unit oz / fl oz / ct, or None if the size can't be read."""
+    found = {}
+    for num, unit in SIZE_RE.findall(size or ""):
+        unit = re.sub(r"fl\.?\s*oz", "fl oz", unit.lower())
+        base, factor = SIZE_UNITS[unit]
+        top, _, bottom = num.partition("/")
+        amount = float(top) / float(bottom or 1) * factor
+        if amount > 0:
+            found.setdefault(base, amount)
+    for base in ("oz", "fl oz", "ct"):  # "4 sticks / 16 oz" -> weight wins
+        if base in found:
+            return found[base], base
+    return None
+
+
+def unit_price(sale) -> str:
+    """Shelf-tag style unit price: '$6.50/lb' for meat and fish, '$0.08/oz', '$0.12/fl oz',
+    '$0.33 each'. Empty if the size can't be read."""
+    price = sale["promo_price"]
+    if sale["sold_by"] == "WEIGHT":
+        return f"${price:.2f}/lb"
+    size = package_size(sale["size"])
+    if not size:
+        return ""
+    amount, unit = size
+    if unit == "ct":
+        return f"${price / amount:.2f} each" if amount > 1 else ""
+    if unit == "oz" and sale.get("role") == "main":
+        return f"${price / amount * 16:.2f}/lb"
+    return f"${price / amount:.2f}/{unit}"
+
+
 # ---------------------------------------------------------------- Spoonacular
 
 def spoon_get(path: str, params: dict, api_key: str):
@@ -392,7 +436,7 @@ Target: every recipe scaled to {servings} servings.
 RECIPES (ingredient lines as written; each recipe's own servings in brackets):
 {recipes}
 
-ON SALE THIS WEEK at the store (id: product - price):
+ON SALE THIS WEEK at the store (id: product - price (size, unit price)):
 {sales}
 
 Build the list:
@@ -416,9 +460,11 @@ swap, name the sale product in "item" and add the original in brackets, e.g. \
 "penne pasta (instead of farfalle)". Only add brackets for a real swap to a different \
 kind of product - not for a color, brand or "penne" vs "penne rigate". Pick plain \
 versions over flavored ones.
-- When several sale products fit, pick the best value for the amount needed; frozen \
-fish and shrimp are fine. Then give "buy" in that product's packages ("1 dozen" eggs, \
-not "3").
+- When several sale products fit, compare their unit prices (after the size) and pick \
+the lowest unit price among packages that cover the amount needed without buying more \
+than about twice that amount (an 8 lb bag is not a deal for a recipe that needs 1 lb). \
+Frozen fish and shrimp are fine. Then give "buy" in that product's packages ("1 dozen" \
+eggs, not "3").
 - "sale_units": for a sale item, how much of that sale product you're buying as a \
 plain number - pounds if its price is per lb ("/lb"), otherwise number of packages. \
 null when "sale" is null.
@@ -441,7 +487,8 @@ def sale_info(sale, units=1) -> dict:
         units = 1.0
     return {"product": sale["description"], "price": sale["promo_price"],
             "was": sale["regular_price"], "sold_by": sale["sold_by"],
-            "size": sale["size"], "expires": sale["promo_expires"], "units": units,
+            "size": sale["size"], "unit_price": unit_price(sale),
+            "expires": sale["promo_expires"], "units": units,
             "cost": round(sale["promo_price"] * units, 2),
             "saved": round((sale["regular_price"] - sale["promo_price"]) * units, 2)}
 
@@ -465,7 +512,8 @@ def build_shopping_list_claude(recipes: list, sales: list, servings: int):
                         + "\n".join(lines))
     sale_text = "\n".join(
         f"S{i}: {s['description']} - ${s['promo_price']:.2f}"
-        f"{'/lb' if s['sold_by'] == 'WEIGHT' else ''} ({s['size']})"
+        f"{'/lb' if s['sold_by'] == 'WEIGHT' else ''}"
+        f" ({', '.join(x for x in (s['size'], unit_price(s)) if x)})"
         for i, s in enumerate(sales))
     prompt = SHOP_PROMPT.format(servings=servings, recipes="\n".join(rec_text), sales=sale_text)
     try:
@@ -545,7 +593,9 @@ def build_shopping_list(recipes: list, sales: list, servings: int) -> list:
 
 def price_str(sale) -> str:
     unit = "/lb" if sale["sold_by"] == "WEIGHT" else ""
-    return f"${sale['price']:.2f}{unit} (was ${sale['was']:.2f})"
+    # Items sold by the pound already show their unit price
+    per = f" · {sale['unit_price']}" if sale.get("unit_price") and not unit else ""
+    return f"${sale['price']:.2f}{unit} (was ${sale['was']:.2f}){per}"
 
 
 def write_markdown(plan: list, shopping: list, servings: int, path: Path) -> None:

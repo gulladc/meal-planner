@@ -50,11 +50,13 @@ first real run:
 
 5. Savings total (sale_units from Claude) on the list, and `planner_app.py` for choosing
    dinners. Repo is under git (.env, *.db, meal_plan.md ignored).
+6. Unit prices: `package_size`/`unit_price` in make_plan.py read Kroger sizes ("14 onz",
+   "1/2 gal", "4 sticks / 16 oz") into oz / fl oz / ct. Claude sees them in the sale list
+   and picks the lowest unit price without buying more than ~2x what's needed.
 
 Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon) with
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
-- Compare sale prices per unit/oz, not per package
 - Dietary preferences and household size settings
 - Side dishes for protein-only dinners (user deferred)
