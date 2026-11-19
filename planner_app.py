@@ -88,15 +88,18 @@ def this_week() -> dict:
     it only reloads when fetch_sales.py or a new search has written something newer."""
     location = require_env("KROGER_LOCATION_ID")
     con = connect()
-    version = con.execute("SELECT max(fetched_at) FROM sale_items WHERE location_id = ?",
-                          (location,)).fetchone()[0]
+    try:
+        version = con.execute("SELECT max(fetched_at) FROM sale_items WHERE location_id = ?",
+                              (location,)).fetchone()[0]
+    except sqlite3.OperationalError:  # no sales sweep has run on this database yet
+        version = None
     # Newest options for these sales; until they exist, last week's keep showing
     row = con.execute("SELECT recipes, created_at, sales_fetched_at = ? FROM dinner_options"
                       " ORDER BY sales_fetched_at = ? DESC, created_at DESC LIMIT 1",
                       (version, version)).fetchone()
     con.close()
     with week_lock:
-        if version != week["version"]:
+        if version and version != week["version"]:
             week.update(version=version, sales=load_sales(location), options_at=None)
         if row and row[1] != week["options_at"]:
             week.update(options=json.loads(row[0]), options_at=row[1], fresh=bool(row[2]))
@@ -129,9 +132,12 @@ def week_start() -> datetime:
 
 
 def auto_update() -> None:
-    """Background loop for a hosted planner: once a week, new sales then new options."""
+    """Background loop for a hosted planner: once a week (and on the very first start,
+    when the database is empty), new sales then new options."""
     while True:
+        wait = 3600
         try:
+            this_week()
             if (week["version"] or "") < week_start().isoformat():
                 print("New Kroger week - refreshing sales...")
                 fetch_sales.main([])
@@ -141,9 +147,10 @@ def auto_update() -> None:
         except BaseException as e:  # fetch_sales exits on config problems; keep serving
             if isinstance(e, KeyboardInterrupt):
                 raise
-            print(f"  ! Weekly update failed: {e!r}")
+            print(f"  ! Weekly update failed: {e!r} - trying again in 15 minutes")
             traceback.print_exc()
-        time.sleep(3600)
+            wait = 900
+        time.sleep(wait)
 
 
 # ---------------------------------------------------------------- visitors
@@ -642,12 +649,13 @@ def main() -> None:
     port = args.port or int(os.environ.get("PORT") or PORT)
     week["count"] = args.options
     auto = os.environ.get("PLANNER_AUTO_UPDATE") == "1"
-    if auto and not DB_PATH.exists():
-        fetch_sales.main([])  # first start on a hosting service: empty disk
     setup_db()
     w = this_week()
     if auto:
+        # Hosted: open the page right away; sales and options arrive in the background
         threading.Thread(target=auto_update, daemon=True).start()
+    elif not w["version"]:
+        sys.exit("No sales yet - run  python fetch_sales.py  first.")
     elif w["fresh"]:
         print(f"Using the {len(w['options'])} dinner options already found for this week's sales.")
     else:
