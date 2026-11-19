@@ -64,6 +64,7 @@ hosting service's settings:
 |---|---|
 | `PLANNER_PASSCODE` | Passcode you give friends/family |
 | `PLANNER_ADMIN_PASSCODE` | Your passcode - also shows **Find new options** and **Read feedback** |
+| `PLANNER_DAILY_SEARCHES` | "Find new options" searches per person per day (default 3; you're unlimited) |
 | `PLANNER_DAILY_BUILDS` | Lists one person can build per day (default 15; you're unlimited) |
 | `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (automatic on Railway) |
 | `HOST=0.0.0.0` | Needed on a hosting service (automatic on Railway) |

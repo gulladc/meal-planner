@@ -28,6 +28,13 @@ notes live in the Google Doc "On sale recipes app".
   PLANNER_PASSCODE (guest) / PLANNER_ADMIN_PASSCODE (admin: search + read `feedback`);
   none set = everyone admin (local use). PLANNER_AUTO_UPDATE=1 runs a background loop:
   after Wednesday 10:00 UTC, fetch_sales.main([]) then a new search.
+- Per-visitor options: "Find new options" (POST /more) keeps the ticked dinners and
+  searches only for the rest (`find_dinners(avoid=shown)`); the result is stored on the
+  visitor (`options`, `options_week` = sales version) and resets with the next sales week.
+  Limited by PLANNER_DAILY_SEARCHES (default 3, admin unlimited). The admin footer link
+  "Refresh everyone's options" (POST /refresh) still replaces the shared set.
+- Each option carries `saves` (its own sale savings at 4 servings, one small Claude list
+  per dinner, computed when options are found; `fill_missing_savings` backfills).
 - `weekly_update.py` - same weekly refresh, run by hand or a scheduler.
 - `Procfile` / `requirements.txt` - for hosting services; requirements is intentionally empty.
 - `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID / DELIVERY_LOCATION_ID, PLANNER_*, SPOONACULAR_API_KEY,

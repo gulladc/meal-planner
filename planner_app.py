@@ -81,6 +81,12 @@ def setup_db() -> None:
         con.execute("""CREATE TABLE IF NOT EXISTS visitors (
             sid TEXT PRIMARY KEY, role TEXT, picked TEXT, servings INTEGER, result TEXT,
             builds_day TEXT, builds INTEGER, created_at TEXT, seen_at TEXT)""")
+        # Added later: a visitor's own options (after "Find new options") and search count
+        cols = {r[1] for r in con.execute("PRAGMA table_info(visitors)")}
+        for col, kind in (("options", "TEXT"), ("options_week", "TEXT"),
+                          ("searches_day", "TEXT"), ("searches", "INTEGER")):
+            if col not in cols:
+                con.execute(f"ALTER TABLE visitors ADD COLUMN {col} {kind}")
         con.execute("""CREATE TABLE IF NOT EXISTS feedback (
             id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT, name TEXT, page TEXT,
             message TEXT, created_at TEXT)""")
@@ -203,6 +209,13 @@ def passcodes() -> dict:
     return out
 
 
+def daily_searches() -> int:
+    try:
+        return int(os.environ.get("PLANNER_DAILY_SEARCHES") or 3)
+    except ValueError:
+        return 3
+
+
 def daily_builds() -> int:
     try:
         return int(os.environ.get("PLANNER_DAILY_BUILDS") or 15)
@@ -220,16 +233,22 @@ def load_visitor(sid: str):
     v = dict(row)
     v["picked"] = set(json.loads(v["picked"] or "[]"))
     v["result"] = json.loads(v["result"]) if v["result"] else None
+    v["options"] = json.loads(v["options"]) if v.get("options") else None
+    v["searches"] = v.get("searches") or 0
     return v
 
 
 def save_visitor(v: dict) -> None:
     con = connect()
     with con:
-        con.execute("INSERT OR REPLACE INTO visitors VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT OR REPLACE INTO visitors (sid, role, picked, servings, result,"
+                    " builds_day, builds, created_at, seen_at, options, options_week,"
+                    " searches_day, searches) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (v["sid"], v["role"], json.dumps(sorted(v["picked"])), v["servings"],
                      json.dumps(v["result"]) if v["result"] else None,
-                     v["builds_day"], v["builds"], v["created_at"], now()))
+                     v["builds_day"], v["builds"], v["created_at"], now(),
+                     json.dumps(v["options"]) if v.get("options") else None,
+                     v.get("options_week"), v.get("searches_day"), v.get("searches") or 0))
     con.close()
 
 
@@ -237,7 +256,24 @@ def new_visitor() -> dict:
     # With no passcodes set (just you, at home) everyone is the admin
     return {"sid": secrets.token_urlsafe(24), "role": None if passcodes() else "admin",
             "picked": set(), "servings": 4, "result": None, "builds_day": None,
-            "builds": 0, "created_at": now()}
+            "builds": 0, "created_at": now(), "options": None, "options_week": None,
+            "searches_day": None, "searches": 0}
+
+
+def options_for(v: dict) -> list:
+    """The visitor's own options if they searched this week, else everyone's."""
+    w = this_week()
+    if v.get("options") and v.get("options_week") == w["version"]:
+        return v["options"]
+    return w["options"]
+
+
+def searches_left(v: dict) -> int:
+    """New-option searches this visitor has left today (admin: unlimited)."""
+    if v["role"] == "admin":
+        return 99
+    used = v["searches"] if v.get("searches_day") == datetime.now().strftime("%Y-%m-%d") else 0
+    return max(0, daily_searches() - used)
 
 
 # ---------------------------------------------------------------- HTML
@@ -262,6 +298,8 @@ def nice_date(iso) -> str:
 
 ICON_CLOCK = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
               '<path d="M12 7v5l3 2"/></svg>')
+ICON_REFRESH = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3.9L4 8'
+                'M4 3.5V8h4.5M4 13a8 8 0 0 0 14.9 3.9L20 16m0 4.5V16h-4.5"/></svg>')
 ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
 LOGO = ('<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/>'
         '<path d="M11 8v7a2 2 0 0 0 2 2v7M11 8v5M13 8v5M15 8v7a2 2 0 0 1-2 2M20 24V8c2 1 3 3.5 3 7h-3"/>'
@@ -359,6 +397,18 @@ h3 { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: u
 .saves { position: absolute; top: 12px; left: 12px; background: var(--card); color: var(--sale);
          font-weight: 700; font-size: .85rem; padding: 4px 11px; border-radius: 999px;
          box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px;
+           flex-wrap: wrap; background: var(--card); border: 1px solid var(--line);
+           border-radius: 16px; padding: 14px 16px 14px 20px; margin: 0 0 20px; box-shadow: var(--shadow); }
+.toolbar .hint { color: var(--muted); flex: 1 1 280px; }
+.toolbar .hint b { color: var(--text); }
+.toolbar .do { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.toolbar .left { color: var(--muted); font-size: .85rem; }
+button.cta { background: var(--accent-soft); color: var(--accent); border: 2px solid var(--accent);
+             font-weight: 700; padding: 10px 20px; }
+button.cta svg { width: 18px; height: 18px; stroke-width: 2.4; }
+button.cta:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 560px) { .toolbar .do, button.cta { width: 100%; } }
 .photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); }
 .card .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .title { font-weight: 600; font-size: 1.05rem; line-height: 1.3; }
@@ -504,8 +554,9 @@ function toggleTheme() {
   root.dataset.theme = dark ? 'light' : 'dark';
   try { localStorage.setItem('mp-theme', root.dataset.theme); } catch (e) {}
 }
-document.querySelectorAll('form[data-busy]').forEach(f => f.addEventListener('submit', () => {
-  document.querySelector('#busy p').textContent = f.dataset.busy;
+document.querySelectorAll('form[data-busy]').forEach(f => f.addEventListener('submit', e => {
+  document.querySelector('#busy p').textContent =
+    (e.submitter && e.submitter.dataset.busy) || f.dataset.busy;
   document.getElementById('busy').style.display = 'flex';
 }));
 """
@@ -538,7 +589,7 @@ def footer(v: dict, page_name: str, thanks: bool) -> str:
     if v["role"] == "admin":
         admin = ('<div class="admin"><form method="post" action="/refresh" data-busy="Searching '
                  'recipe sites for new options for everyone. This takes a minute or two.">'
-                 '<button type="submit">Find new options</button></form>'
+                 '<button type="submit">Refresh everyone&#39;s options</button></form>'
                  '<a href="/feedback">Read feedback</a></div>')
     if thanks:
         fb = '<p class="note">Thanks for the feedback!</p>'
@@ -572,8 +623,27 @@ def saves_badge(rec: dict) -> str:
     return f'<span class="saves">Save ${saved:.2f}</span>' if saved and saved >= 0.5 else ""
 
 
+def toolbar(v: dict, count: int) -> str:
+    """The "find new options" call to action above the cards."""
+    if not count:
+        return ""
+    left = searches_left(v)
+    if left:
+        note = "" if v["role"] == "admin" else (
+            f'<span class="left">{left} new {"search" if left == 1 else "searches"} left today</span>')
+        button = (f'<button class="cta" id="more" type="submit" form="build" formaction="/more" '
+                  f'data-busy="Finding new dinners for you. This takes a minute or two.">'
+                  f'{ICON_REFRESH}<span id="more-label">Find new options</span></button>')
+    else:
+        note = '<span class="left">No new searches left today</span>'
+        button = f'<button class="cta" type="button" disabled>{ICON_REFRESH}Find new options</button>'
+    return (f'<div class="toolbar noprint"><div class="hint"><b>Not feeling these?</b> Tick the '
+            f'ones you like and swap out the rest for new dinners.</div>'
+            f'<div class="do">{note}{button}</div></div>')
+
+
 def options_page(v: dict, thanks: bool) -> bytes:
-    opts = this_week()["options"]
+    opts = options_for(v)
     if not opts:
         grid = ('<p class="empty">This week\'s dinners are still being picked - check back in a '
                 'few minutes.</p>' if v["role"] != "admin" else
@@ -595,7 +665,7 @@ def options_page(v: dict, thanks: bool) -> bytes:
 <p class="sub">Every dinner is built around something on sale at Kroger. Pick the ones you
 want and we'll make one shopping list for all of them. Savings shown are for
 {ESTIMATE_SERVINGS} servings of each dinner.</p>
-{grid}{last}{footer(v, "options", thanks)}
+{toolbar(v, len(opts))}{grid}{last}{footer(v, "options", thanks)}
 <form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes about 30 seconds.">
 <div class="bar"><div class="inner">
   <span id="count"></span><span class="spacer"></span>
@@ -612,6 +682,13 @@ function update() {
   document.getElementById('count').textContent =
     n ? n + (n === 1 ? ' dinner' : ' dinners') + ' picked' : 'Pick your dinners';
   document.getElementById('go').disabled = !n;
+  const more = document.getElementById('more');
+  if (more) {
+    const total = boxes.length;
+    document.getElementById('more-label').textContent =
+      n ? 'Keep ' + n + ', find ' + (total - n) + ' new' : 'Find new options';
+    more.disabled = n >= total;
+  }
 }
 boxes.forEach(b => b.addEventListener('change', update)); update();
 const servings = document.querySelector('input[name=servings]');
@@ -780,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             self.build(form)
         elif self.path == "/feedback":
             self.feedback(form)
+        elif self.path == "/more":
+            self.more(form)
         elif self.path == "/refresh" and v["role"] == "admin":
             search_options()
             self.go_to("/")
@@ -815,7 +894,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def build(self, form: dict) -> None:
         v = self.visitor
-        options = {str(rec["id"]): rec for rec in this_week()["options"]}
+        options = {str(rec["id"]): rec for rec in options_for(v)}
         picked = [x for x in dict.fromkeys(form.get("pick", [])) if x in options]
         if not picked:
             return self.go_to("/")
@@ -841,6 +920,39 @@ class Handler(BaseHTTPRequestHandler):
                  builds=v["builds"] + 1)
         save_visitor(v)
         self.go_to("/list")
+
+    def more(self, form: dict) -> None:
+        """Keep the dinners the visitor ticked, replace the rest with new ones (theirs only)."""
+        v, w = self.visitor, this_week()
+        shown = options_for(v)
+        ids = set(form.get("pick", []))
+        keep = [r for r in shown if str(r["id"]) in ids]
+        wanted = w["count"] - len(keep)
+        try:
+            v["servings"] = max(1, min(12, int(form.get("servings", ["4"])[0])))
+        except ValueError:
+            pass
+        if wanted <= 0:
+            v["picked"] = {str(r["id"]) for r in keep}
+            save_visitor(v)
+            return self.go_to("/")
+        if not searches_left(v):
+            return self.send_page(error_page(
+                "You've used today's new-option searches - try again tomorrow."), 429)
+        today = datetime.now().strftime("%Y-%m-%d")
+        if v.get("searches_day") != today:
+            v["searches_day"], v["searches"] = today, 0
+        v["searches"] += 1
+        save_visitor(v)  # count the search even if it fails part-way
+        print(f"Finding {wanted} new options (keeping {len(keep)})...")
+        new = find_dinners(w["sales"], wanted, per_main=2, avoid=shown)
+        if new:
+            add_savings(new, w["sales"])
+        v.update(options=keep + new, options_week=w["version"],
+                 picked={str(r["id"]) for r in keep})
+        save_visitor(v)
+        print(f"Done: {len(new)} new options.")
+        self.go_to("/")
 
     def feedback(self, form: dict) -> None:
         message = (form.get("message") or [""])[0].strip()[:2000]

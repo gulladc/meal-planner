@@ -212,7 +212,7 @@ Pick {n} dinners, {pick_rule}. Each must be a complete, well-liked \
 dinner a home cook would make on a weeknight - a real main course, not an appetizer, \
 dip, soup starter or snack. Prefer recipes that also use the on-sale sides, and keep \
 the week varied (different cuisines and cooking methods). The main must be bought raw \
-(no recipes built on rotisserie, canned or leftover meat).
+(no recipes built on rotisserie, canned or leftover meat).{avoid}
 
 For each dinner, use web search to find specific recipe pages on well-known recipe \
 sites or food blogs (Allrecipes, Serious Eats, Budget Bytes, Simply Recipes, Food \
@@ -354,11 +354,14 @@ def uses_raw_main(recipe: dict, main: str) -> bool:
         PRECOOKED.search(x.lower().replace("uncooked", "")) for x in hits)
 
 
-def pick_dinners_web(sales: list, n: int, per_main: int = 1) -> list:
+def pick_dinners_web(sales: list, n: int, per_main: int = 1, avoid=()) -> list:
     """Claude picks the dinners and finds recipe pages; we keep the first URL per
     dinner whose recipe card loads and really uses the raw main. Mains that end up
     with no usable page get one more search round. per_main: dinners allowed per main
-    (2 when offering extra options to choose from)."""
+    (2 when offering extra options to choose from). avoid: recipes already shown, so
+    the new ones are different dishes."""
+    avoid_text = (" These dinners are already on offer, so pick clearly different dishes: "
+                  + "; ".join(r["title"] for r in avoid) + "." if avoid else "")
     def bases(role):
         return ", ".join(sorted({s["base_ingredient"] for s in sales if s["role"] == role}))
 
@@ -381,27 +384,35 @@ def pick_dinners_web(sales: list, n: int, per_main: int = 1) -> list:
             break
         prompt = WEB_PROMPT.format(mains=", ".join(mains), sides=bases("side") or "none",
                                    staples=bases("staple") or "none", n=wanted,
-                                   pick_rule=pick_rule,
+                                   pick_rule=pick_rule, avoid=avoid_text,
                                    blocked=", ".join(sorted(blocked)) or "none yet")
         print("Asking Claude to find recipes on the web..." if round_ == 0 else
               f"Searching again for {wanted} more dinner(s)...")
         tools = [{"type": "web_search_20250305", "name": "web_search",
                   "max_uses": 2 * wanted + 4}]
         try:
-            rows = parse_json_array(call_claude(prompt, tools=tools)) or []
+            reply = call_claude(prompt, tools=tools)
+            rows = parse_json_array(reply) or []
+            if not rows:
+                print(f"  ! Couldn't read dinners from Claude's reply: {reply[-300:]!r}")
         except RuntimeError as e:
             print(f"  ! Web search failed ({e})")
             rows = []
 
+        # Claude sometimes writes "Ground Beef" for "ground beef" - match either way
+        by_name = {m.lower(): m for m in mains}
         for row in rows:
-            if not isinstance(row, dict) or row.get("main") not in mains:
+            main = by_name.get(str(row.get("main") or "").strip().lower()) \
+                if isinstance(row, dict) else None
+            if not main:
+                print(f"  ! Skipped a dinner for an unknown main: {str(row)[:80]}")
                 continue
-            main = row["main"]
             if len(picks) >= n or uses(main) >= per_main:
                 continue
             for url in row.get("urls") or []:
                 if (not isinstance(url, str) or "foodista.com" in url
-                        or site_of(url) in blocked or any(p["id"] == url for p in picks)):
+                        or site_of(url) in blocked
+                        or any(p["id"] == url for p in list(picks) + list(avoid))):
                     continue
                 recipe, problem = read_recipe_page(url)
                 if recipe and not uses_raw_main(recipe, main):
@@ -706,12 +717,14 @@ def pick_dinners(sales: list, n: int, api_key: str, skip=()) -> list:
     return picks
 
 
-def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1) -> list:
-    """Web recipes first (if Claude is set up), Spoonacular for any gap."""
+def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1,
+                 avoid=()) -> list:
+    """Web recipes first (if Claude is set up), Spoonacular for any gap.
+    avoid: recipes already shown - the new ones won't repeat them."""
     plan = []
     if source == "web":
         if os.environ.get("ANTHROPIC_API_KEY"):
-            plan = pick_dinners_web(sales, n, per_main)
+            plan = pick_dinners_web(sales, n, per_main, avoid)
         else:
             print("No ANTHROPIC_API_KEY - using Spoonacular for recipes.")
 
@@ -728,7 +741,8 @@ def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1) ->
         except RuntimeError as e:
             # Usually the daily points limit; go ahead with the dinners we have
             print(f"  ! Spoonacular unavailable: {e}")
-    return plan
+    shown = {str(r["id"]) for r in avoid}
+    return [r for r in plan if str(r["id"]) not in shown]
 
 
 def make_shopping_list(plan: list, sales: list, servings: int) -> list:
