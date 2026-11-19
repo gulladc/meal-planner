@@ -65,9 +65,9 @@ hosting service's settings:
 | `PLANNER_PASSCODE` | Passcode you give friends/family |
 | `PLANNER_ADMIN_PASSCODE` | Your passcode - also shows **Find new options** and **Read feedback** |
 | `PLANNER_DAILY_BUILDS` | Lists one person can build per day (default 15; you're unlimited) |
-| `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (for hosting) |
-| `HOST=0.0.0.0` | Needed on a hosting service (the default only answers this computer) |
-| `MEAL_PLANNER_DB` | Where the database lives, e.g. on the host's permanent disk |
+| `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (automatic on Railway) |
+| `HOST=0.0.0.0` | Needed on a hosting service (automatic on Railway) |
+| `MEAL_PLANNER_DB` | Where the database lives (on Railway: the attached volume, automatically) |
 
 Without passcodes the page is open to anyone who can reach it - fine at home, not for
 a shared link. Each list costs about 1-2 cents of Claude; the weekly search about 10-20

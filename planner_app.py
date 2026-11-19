@@ -15,6 +15,8 @@ Sharing settings (in .env, or the hosting service's settings):
   PLANNER_DAILY_BUILDS    lists one person can build per day (default 15; admin unlimited)
   PLANNER_AUTO_UPDATE=1   refresh sales + options by itself each week (for hosting)
   HOST / PORT             set HOST=0.0.0.0 on a hosting service; PORT is usually given
+On Railway, HOST, PLANNER_AUTO_UPDATE and the database location (its volume) are set
+automatically.
 
 Run:   python planner_app.py            (opens http://localhost:8765 in your browser)
 Opts:  python planner_app.py --options 10 --no-browser
@@ -645,10 +647,16 @@ def main() -> None:
     args = parser.parse_args()
 
     load_env(HERE / ".env")
-    host = os.environ.get("HOST") or "127.0.0.1"
+    # Railway sets these for every app it runs
+    hosted = bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"))
+    host = os.environ.get("HOST") or ("0.0.0.0" if hosted else "127.0.0.1")
     port = args.port or int(os.environ.get("PORT") or PORT)
     week["count"] = args.options
-    auto = os.environ.get("PLANNER_AUTO_UPDATE") == "1"
+    auto = os.environ.get("PLANNER_AUTO_UPDATE", "1" if hosted else "") == "1"
+    print(f"Database: {DB_PATH}")
+    if hosted and not os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")             and not os.environ.get("MEAL_PLANNER_DB"):
+        print("  ! No volume attached - everyone's lists will be lost on each restart."
+              " Add a volume to this service (mount path /data).")
     setup_db()
     w = this_week()
     if auto:

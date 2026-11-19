@@ -28,8 +28,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# A hosting service can keep the database on its permanent disk via MEAL_PLANNER_DB
-DB_PATH = Path(os.environ.get("MEAL_PLANNER_DB") or HERE / "meal_planner.db")
+# On a hosting service the database must live on its permanent disk: MEAL_PLANNER_DB,
+# or the volume Railway attaches (it sets RAILWAY_VOLUME_MOUNT_PATH)
+_volume = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+DB_PATH = Path(os.environ.get("MEAL_PLANNER_DB")
+               or (Path(_volume) / "meal_planner.db" if _volume else HERE / "meal_planner.db"))
 
 KROGER_TOKEN_URL = "https://api.kroger.com/v1/connect/oauth2/token"
 KROGER_PRODUCTS_URL = "https://api.kroger.com/v1/products"
