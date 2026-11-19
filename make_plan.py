@@ -641,13 +641,13 @@ def write_markdown(plan: list, shopping: list, servings: int, path: Path) -> Non
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def save_plan(plan: list, shopping: list) -> None:
+def save_plan(plan: list, shopping: list, user_id: str = "local") -> None:
     con = sqlite3.connect(DB_PATH)
     with con:
         con.execute(
             "INSERT INTO meal_plans (user_id, recipes, shopping_list, sale_items_used, created_at)"
             " VALUES (?,?,?,?,?)",
-            ("local",
+            (user_id,
              json.dumps([{k: r.get(k) for k in ("id", "title", "main", "servings",
                                                 "readyInMinutes", "sourceUrl")} for r in plan]),
              json.dumps(shopping),

@@ -21,10 +21,16 @@ notes live in the Google Doc "On sale recipes app".
   informationBulk; its recipes are almost all Foodista). Then Claude turns ingredients
   into a store-quantity shopping list matched to sale products. Writes `meal_plan.md`
   with recipe photos.
-- `planner_app.py` - local web page (stdlib http.server, 127.0.0.1:8765). Finds ~8
-  options via `find_dinners(per_main=2)`, caches them in `dinner_options` keyed by the
-  sales' fetched_at, user ticks dinners -> `make_shopping_list` -> list page + meal_plan.md.
-- `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID / DELIVERY_LOCATION_ID, SPOONACULAR_API_KEY,
+- `planner_app.py` - shared web page (stdlib ThreadingHTTPServer). Weekly dinner options
+  (~8, `find_dinners(per_main=2)`) live in `dinner_options`, shared by everyone; last
+  week's keep showing until new ones exist. Visitors get a random cookie id -> `visitors`
+  table (role guest/admin, picks, servings, last list, daily build count). Passcodes:
+  PLANNER_PASSCODE (guest) / PLANNER_ADMIN_PASSCODE (admin: search + read `feedback`);
+  none set = everyone admin (local use). PLANNER_AUTO_UPDATE=1 runs a background loop:
+  after Wednesday 10:00 UTC, fetch_sales.main([]) then a new search.
+- `weekly_update.py` - same weekly refresh, run by hand or a scheduler.
+- `Procfile` / `requirements.txt` - for hosting services; requirements is intentionally empty.
+- `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID / DELIVERY_LOCATION_ID, PLANNER_*, SPOONACULAR_API_KEY,
   ANTHROPIC_API_KEY, ANTHROPIC_MODEL. Never print or commit these.
 
 ## Conventions
@@ -61,5 +67,7 @@ Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon)
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
+- Host it (Railway or similar: volume for MEAL_PLANNER_DB, HOST=0.0.0.0, AUTO_UPDATE=1)
+- Add to Kroger cart (Cart API, per-user OAuth - needs a fixed public URL)
 - Dietary preferences and household size settings
 - Side dishes for protein-only dinners (user deferred)

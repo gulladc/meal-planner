@@ -1,0 +1,2 @@
+# No packages needed - the planner uses only the Python standard library.
+# (This file is here so hosting services recognize it as a Python app.)

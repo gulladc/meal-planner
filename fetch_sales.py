@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DB_PATH = HERE / "meal_planner.db"
+# A hosting service can keep the database on its permanent disk via MEAL_PLANNER_DB
+DB_PATH = Path(os.environ.get("MEAL_PLANNER_DB") or HERE / "meal_planner.db")
 
 KROGER_TOKEN_URL = "https://api.kroger.com/v1/connect/oauth2/token"
 KROGER_PRODUCTS_URL = "https://api.kroger.com/v1/products"
@@ -424,11 +425,11 @@ def print_summary(items: list) -> None:
             print(f"    - {it['description'][:70]}")
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Fetch this week's Kroger sale items.")
     parser.add_argument("--terms", help="Comma-separated search terms (default: built-in list)")
     parser.add_argument("--no-llm", action="store_true", help="Use keyword rules instead of Claude")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     load_env(HERE / ".env")
     client_id = require_env("KROGER_CLIENT_ID")

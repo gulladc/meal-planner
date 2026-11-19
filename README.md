@@ -13,6 +13,9 @@ Weekly meal plans built from what's on sale at your Kroger.
 - [x] Compare sale prices per unit (unit price shown on the list; best value per oz/lb, max ~2x the amount needed)
 - [ ] Dietary preferences / household settings
 - [x] Basic UI: `planner_app.py` - pick dinners in your browser, get the list + savings
+- [x] Ready to share: passcodes, per-person lists, weekly auto-refresh, feedback box
+- [ ] Host it online
+- [ ] Add to Kroger cart
 
 ## Setup (Windows)
 
@@ -51,7 +54,28 @@ the sales save you, with a Print button. Options are saved and reused until you 
 `fetch_sales.py` again; **Find new options** searches again (a few cents). Close it with
 Ctrl+C in the terminal.
 
-Or build a plan straight to a file, no choosing:
+### Sharing with friends and family
+
+Everyone sees the same weekly dinner options, but each person's picks and shopping list
+are their own (the browser remembers them for 90 days). Settings, in `.env` or the
+hosting service's settings:
+
+| Setting | What it does |
+|---|---|
+| `PLANNER_PASSCODE` | Passcode you give friends/family |
+| `PLANNER_ADMIN_PASSCODE` | Your passcode - also shows **Find new options** and **Read feedback** |
+| `PLANNER_DAILY_BUILDS` | Lists one person can build per day (default 15; you're unlimited) |
+| `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (for hosting) |
+| `HOST=0.0.0.0` | Needed on a hosting service (the default only answers this computer) |
+| `MEAL_PLANNER_DB` | Where the database lives, e.g. on the host's permanent disk |
+
+Without passcodes the page is open to anyone who can reach it - fine at home, not for
+a shared link. Each list costs about 1-2 cents of Claude; the weekly search about 10-20
+cents, once for everyone. Testers can send feedback from a box at the bottom of each page.
+
+Hosting: the start command is `python planner_app.py --no-browser` (also in `Procfile`).
+No packages to install. `weekly_update.py` does the weekly refresh by hand.
+
 
 ```
 python make_plan.py                          # 5 dinners, 4 servings
