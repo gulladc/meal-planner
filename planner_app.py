@@ -53,6 +53,11 @@ week = {"version": None, "options_at": None, "sales": [], "options": [], "fresh"
 week_lock = threading.Lock()
 search_lock = threading.Lock()
 
+# Wrong passcode tries per connection, so a bot can't guess its way in
+MAX_TRIES, TRY_WINDOW = 10, 15 * 60
+failed_logins = {}
+login_lock = threading.Lock()
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -551,7 +556,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_page(error_page("Page not found."), 404)
 
+    def client_ip(self) -> str:
+        # Behind a hosting service's proxy the visitor's address is in X-Forwarded-For.
+        # Use the last entry - the one the proxy added; earlier ones can be faked.
+        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+        return forwarded or self.client_address[0]
+
     def login(self, form: dict) -> None:
+        ip, t = self.client_ip(), time.time()
+        with login_lock:
+            tries = [x for x in failed_logins.get(ip, []) if t - x < TRY_WINDOW]
+            failed_logins[ip] = tries
+        if len(tries) >= MAX_TRIES:
+            return self.send_page(login_page("Too many wrong tries - wait 15 minutes."), 429)
         code = (form.get("code") or [""])[0].strip()
         for role in ("admin", "guest"):
             expected = passcodes().get(role)
@@ -561,6 +578,9 @@ class Handler(BaseHTTPRequestHandler):
                 save_visitor(v)
                 self.visitor, self.new_cookie = v, True
                 return self.go_to("/")
+        with login_lock:
+            failed_logins.setdefault(ip, []).append(t)
+        print(f"Wrong passcode try from {ip}")
         self.send_page(login_page("That passcode didn't work."), 403)
 
     def build(self, form: dict) -> None:
