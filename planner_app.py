@@ -214,13 +214,31 @@ def link(url) -> str:
     return esc(url) if str(url).startswith(("http://", "https://")) else ""
 
 
+def nice_date(iso) -> str:
+    """'2026-11-27' -> 'Nov 27'"""
+    try:
+        d = datetime.strptime(str(iso)[:10], "%Y-%m-%d")
+    except ValueError:
+        return str(iso or "")
+    return f"{d:%b} {d.day}"
+
+
+ICON_CLOCK = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
+              '<path d="M12 7v5l3 2"/></svg>')
+ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
+LOGO = ('<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/>'
+        '<path d="M11 8v7a2 2 0 0 0 2 2v7M11 8v5M13 8v5M15 8v7a2 2 0 0 1-2 2M20 24V8c2 1 3 3.5 3 7h-3"/>'
+        '</svg>')
+
+
 def source_line(rec: dict) -> str:
     url = rec.get("sourceUrl") or rec.get("spoonacularSourceUrl") or ""
     site = rec.get("sourceName") or urllib.parse.urlparse(url).netloc or "recipe"
     mins = rec.get("readyInMinutes")
     # Foodista reports 45 min for nearly everything, so don't show it
-    time = f"{esc(mins)} min · " if mins and "foodista" not in url.lower() else ""
-    return f'{time}<a href="{link(url)}" target="_blank" rel="noopener">{esc(site)}</a>'
+    when = (f'<span class="mins">{ICON_CLOCK}{esc(mins)} min</span>'
+            if mins and "foodista" not in url.lower() else "")
+    return f'{when}<a href="{link(url)}" target="_blank" rel="noopener">{esc(site)}</a>'
 
 
 def image_tag(rec: dict, cls: str) -> str:
@@ -231,87 +249,182 @@ def image_tag(rec: dict, cls: str) -> str:
             f'referrerpolicy="no-referrer">')
 
 
+FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
+         '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@'
+         '9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">')
+
 STYLE = """
 :root {
-  --bg: #f7f5f0; --card: #ffffff; --text: #23211c; --muted: #6d685d; --line: #e4e0d6;
-  --accent: #2f7d4f; --accent-soft: #e3f1e8; --sale: #b4441f; --shadow: 0 1px 3px rgba(0,0,0,.08);
+  --bg: #faf7f2; --card: #ffffff; --text: #1f2a24; --muted: #6b7069; --line: #ebe5da;
+  --accent: #2e7d4f; --accent-ink: #ffffff; --accent-soft: #e6f2ea; --sale: #c2410c;
+  --sale-soft: #fdeee4; --scrim: rgba(20, 24, 20, .5);
+  --shadow: 0 1px 2px rgba(31,42,36,.06), 0 6px 20px rgba(31,42,36,.07);
+  --display: "Fraunces", Georgia, serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1b1a17; --card: #26241f; --text: #ece8de; --muted: #a39e91; --line: #3a372f;
-    --accent: #5cbf83; --accent-soft: #23382a; --sale: #ef8a62; --shadow: none;
+    --bg: #151714; --card: #1f221e; --text: #eef0ea; --muted: #a3a89f; --line: #30342e;
+    --accent: #6fcf97; --accent-ink: #0f1a13; --accent-soft: #1d3326; --sale: #fb923c;
+    --sale-soft: #3a2416; --scrim: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0,0,0,.3);
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-       font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 120px; }
-h1 { font-size: 1.7rem; margin: 0 0 4px; }
-h2 { font-size: 1.2rem; margin: 32px 0 12px; }
-h3 { font-size: 1rem; margin: 22px 0 8px; color: var(--muted); text-transform: uppercase;
-     letter-spacing: .04em; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--body);
+       -webkit-font-smoothing: antialiased; }
+main { max-width: 1120px; margin: 0 auto; padding: 0 16px 140px; }
 a { color: var(--accent); }
-.sub { color: var(--muted); margin: 0 0 20px; }
-.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.card { position: relative; display: block; background: var(--card); border-radius: 12px;
-        overflow: hidden; box-shadow: var(--shadow); border: 2px solid transparent;
-        cursor: pointer; transition: border-color .15s; }
-.card:has(input:checked) { border-color: var(--accent); }
-.card input { position: absolute; top: 10px; left: 10px; width: 22px; height: 22px;
-              accent-color: var(--accent); }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+       padding: 18px 0; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.01em; }
+.logo { width: 32px; height: 32px; color: var(--accent); stroke-width: 1.6; }
+.logo circle { fill: var(--accent-soft); stroke: none; }
+.week { font-size: .85rem; color: var(--muted); background: var(--card); border: 1px solid var(--line);
+        padding: 5px 12px; border-radius: 999px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(1.9rem, 5vw, 2.6rem);
+     line-height: 1.1; letter-spacing: -.02em; margin: 18px 0 8px; }
+h2 { font-family: var(--display); font-size: 1.35rem; margin: 36px 0 14px; }
+h3 { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase;
+     letter-spacing: .08em; margin: 26px 0 10px; }
+.sub { color: var(--muted); margin: 0 0 26px; max-width: 62ch; }
+
+/* dinner cards */
+.grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.card { position: relative; display: flex; flex-direction: column; background: var(--card);
+        border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); cursor: pointer;
+        outline: 2px solid transparent; outline-offset: 0; transition: transform .15s, outline-color .15s; }
+.card:hover { transform: translateY(-2px); }
+.card input { position: absolute; opacity: 0; pointer-events: none; }
+.card:has(input:checked) { outline-color: var(--accent); }
+.card:has(input:focus-visible) { outline-color: var(--accent); outline-style: dashed; }
+.tick { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 50%;
+        background: rgba(0,0,0,.28); border: 2px solid #fff; display: grid;
+        place-items: center; color: transparent; box-shadow: 0 1px 6px rgba(0,0,0,.35);
+        transition: background .15s; }
+.tick svg { width: 18px; height: 18px; stroke-width: 3; }
+.card input:checked ~ .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); }
-.card .body { padding: 10px 12px 12px; }
-.card .title { font-weight: 600; }
-.meta { color: var(--muted); font-size: .9rem; margin-top: 4px; }
-.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card);
-       border-top: 1px solid var(--line); padding: 12px 16px; }
-.bar .inner { max-width: 1100px; margin: 0 auto; display: flex; gap: 12px; align-items: center;
+.card .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.title { font-weight: 600; font-size: 1.05rem; line-height: 1.3; }
+.meta { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .88rem;
+        margin-top: auto; min-width: 0; }
+.meta a { color: var(--muted); text-decoration: none; min-width: 0; overflow: hidden;
+          text-overflow: ellipsis; white-space: nowrap; }
+.meta a:hover { color: var(--accent); text-decoration: underline; }
+.mins { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.mins svg { width: 15px; height: 15px; }
+
+/* bottom bar */
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); z-index: 5;
+       border-top: 1px solid var(--line); padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+       box-shadow: 0 -6px 20px rgba(0,0,0,.06); }
+.bar .inner { max-width: 1120px; margin: 0 auto; display: flex; gap: 12px 18px; align-items: center;
               flex-wrap: wrap; }
-.bar label { color: var(--muted); }
-.bar input[type=number] { width: 4em; font: inherit; padding: 4px; }
+#count { font-weight: 600; }
 .spacer { flex: 1; }
-button, .btn { font: inherit; border-radius: 8px; padding: 9px 16px; border: 1px solid var(--line);
-               background: var(--card); color: var(--text); cursor: pointer; text-decoration: none;
-               display: inline-block; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-button:disabled { opacity: .45; cursor: default; }
-.save { background: var(--accent-soft); border-radius: 12px; padding: 14px 18px; margin: 16px 0; }
-.save b { font-size: 1.3rem; }
-.chosen { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-.chosen .row { display: flex; gap: 12px; align-items: center; background: var(--card);
-               border-radius: 10px; padding: 8px; box-shadow: var(--shadow); }
-.thumb { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; flex: none;
-         background: var(--line); }
-ul.list { list-style: none; padding: 0; margin: 0; background: var(--card); border-radius: 10px;
-          box-shadow: var(--shadow); }
-ul.list li { padding: 9px 12px; border-top: 1px solid var(--line); }
-ul.list li:first-child { border-top: 0; }
-ul.list label { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
-ul.list input { accent-color: var(--accent); }
-ul.list input:checked + span { text-decoration: line-through; color: var(--muted); }
+.stepper { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: .92rem; }
+.stepper .ctl { display: inline-flex; align-items: center; border: 1px solid var(--line);
+                border-radius: 999px; overflow: hidden; background: var(--bg); }
+.stepper button { border: 0; background: none; width: 36px; height: 36px; padding: 0; border-radius: 0;
+                  font-size: 1.2rem; color: var(--text); }
+.stepper input { width: 2.2em; text-align: center; border: 0; background: none; font: inherit;
+                 font-weight: 600; color: var(--text); -moz-appearance: textfield; }
+.stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
+@media (max-width: 560px) {
+  .bar .spacer { display: none; }
+  #count { flex: 1; }
+  .bar .primary { flex: 1 0 100%; }
+}
+
+/* buttons */
+button, .btn { font: inherit; font-weight: 500; border-radius: 999px; padding: 10px 18px;
+               border: 1px solid var(--line); background: var(--card); color: var(--text);
+               cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
+               justify-content: center; gap: 6px; }
+button:hover, .btn:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink);
+                 font-weight: 600; padding: 12px 24px; }
+button.primary:hover { filter: brightness(1.06); }
+button:disabled { opacity: .4; cursor: default; filter: none; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 18px 0 0; }
+
+/* list page */
+.save { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; background: var(--accent-soft);
+        border-radius: 18px; padding: 20px 24px; margin: 6px 0 4px; }
+.save .amount { font-family: var(--display); font-size: 2.6rem; font-weight: 700; line-height: 1;
+                color: var(--accent); }
+.save .label { font-weight: 600; }
+.save .detail { color: var(--muted); font-size: .92rem; }
+.chosen { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.chosen .row { display: flex; gap: 14px; align-items: center; background: var(--card);
+               border-radius: 14px; padding: 10px; box-shadow: var(--shadow); }
+.chosen .meta { margin-top: 4px; }
+.chosen .row > div { min-width: 0; }
+.thumb { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; flex: none; background: var(--line); }
+ul.list { list-style: none; padding: 0; margin: 0; background: var(--card); border-radius: 14px;
+          box-shadow: var(--shadow); overflow: hidden; }
+ul.list li + li { border-top: 1px solid var(--line); }
+.item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; cursor: pointer; }
+.item input { position: absolute; opacity: 0; pointer-events: none; }
+.box { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
+       border: 2px solid var(--line); display: grid; place-items: center; color: transparent; }
+.box svg { width: 14px; height: 14px; stroke-width: 3.2; }
+.item input:checked ~ .box { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.item input:focus-visible ~ .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+.what { flex: 1; min-width: 0; }
+.name { font-weight: 600; }
 .qty { color: var(--muted); }
-.deal { color: var(--muted); font-size: .88rem; margin-left: 30px; }
-.saved { color: var(--sale); font-weight: 600; white-space: nowrap; }
-.actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-#busy { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45);
-        align-items: center; justify-content: center; z-index: 10; }
-#busy div { background: var(--card); padding: 20px 26px; border-radius: 12px; max-width: 340px;
-            text-align: center; }
-.empty, .panel { background: var(--card); padding: 20px; border-radius: 12px; box-shadow: var(--shadow); }
-.panel { max-width: 420px; margin: 40px auto; }
-.panel input[type=password], textarea, .fb input { width: 100%; font: inherit; padding: 8px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
-.error { color: var(--sale); }
-.note { background: var(--accent-soft); border-radius: 8px; padding: 8px 12px; margin: 12px 0; }
-details.fb { margin-top: 40px; max-width: 560px; }
-details.fb summary { cursor: pointer; color: var(--muted); }
-details.fb form { display: grid; gap: 8px; margin-top: 10px; }
-table { border-collapse: collapse; width: 100%; background: var(--card); }
-td, th { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.deal { display: block; color: var(--muted); font-size: .85rem; margin-top: 2px; }
+.item input:checked ~ .what { opacity: .45; }
+.item input:checked ~ .what .name { text-decoration: line-through; }
+.pill { flex: none; background: var(--sale-soft); color: var(--sale); font-weight: 700;
+        font-size: .8rem; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+
+/* misc */
+#busy { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 10;
+        align-items: center; justify-content: center; padding: 16px; }
+#busy > div { background: var(--card); padding: 26px 28px; border-radius: 18px; max-width: 340px;
+              text-align: center; box-shadow: var(--shadow); }
+#busy p { color: var(--muted); margin: 6px 0 0; }
+.spinner { width: 34px; height: 34px; margin: 0 auto 12px; border-radius: 50%;
+           border: 3px solid var(--accent-soft); border-top-color: var(--accent);
+           animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.empty { background: var(--card); padding: 22px; border-radius: 14px; box-shadow: var(--shadow);
+         color: var(--muted); }
+.login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.panel { width: 100%; max-width: 400px; background: var(--card); border-radius: 20px; padding: 32px 28px;
+         box-shadow: var(--shadow); }
+.panel .logo { width: 44px; height: 44px; }
+.panel h1 { margin-top: 14px; }
+.panel form { display: grid; gap: 12px; }
+.panel label { font-weight: 600; font-size: .9rem; display: grid; gap: 6px; }
+input[type=password], textarea, .fb input { width: 100%; font: inherit; padding: 11px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); }
+input[type=password]:focus, textarea:focus, .fb input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.error { color: var(--sale); background: var(--sale-soft); padding: 8px 12px; border-radius: 10px; }
+.note { background: var(--accent-soft); border-radius: 12px; padding: 10px 14px; margin: 28px 0 0; }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); display: flex;
+         gap: 10px 22px; flex-wrap: wrap; align-items: flex-start; color: var(--muted); font-size: .92rem; }
+footer .admin { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+footer .admin button, footer .admin a { background: none; border: 0; padding: 0; color: var(--muted);
+  text-decoration: underline; font-weight: 500; }
+details.fb { flex: 1 1 320px; max-width: 560px; }
+details.fb summary { cursor: pointer; }
+details.fb form { display: grid; gap: 10px; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; background: var(--card); border-radius: 14px;
+        overflow: hidden; box-shadow: var(--shadow); }
+td, th { text-align: left; padding: 10px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+th { border-top: 0; font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 @media print {
-  .bar, .actions, #busy, .noprint, details.fb { display: none !important; }
+  .bar, .actions, #busy, .noprint, footer, .top .week { display: none !important; }
   body { background: #fff; color: #000; }
-  ul.list, .chosen .row { box-shadow: none; border: 1px solid #ccc; }
+  ul.list, .chosen .row, .save { box-shadow: none; border: 1px solid #ccc; }
+  .chosen .row { break-inside: avoid; }
 }
 """
 
@@ -323,73 +436,90 @@ document.querySelectorAll('form[data-busy]').forEach(f => f.addEventListener('su
 """
 
 
-def page(title: str, body: str, script: str = "") -> bytes:
+def week_label() -> str:
+    d = week_start()
+    return f"Sales week of {d:%b} {d.day}"
+
+
+def header() -> str:
+    return (f'<header class="top"><div class="brand">{LOGO}Dinner planner</div>'
+            f'<div class="week">{esc(week_label())}</div></header>')
+
+
+def page(title: str, body: str, script: str = "", bare: bool = False) -> bytes:
+    content = body if bare else f"{header()}{body}"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{esc(title)}</title><style>{STYLE}</style></head>
-<body><main>{body}</main>
-<div id="busy"><div><b>Working on it…</b><p></p></div></div>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{esc(title)}</title>{FONTS}<style>{STYLE}</style></head>
+<body><main>{content}</main>
+<div id="busy"><div><div class="spinner"></div><b>Working on it…</b><p></p></div></div>
 <script>{BUSY_JS}{script}</script></body></html>""".encode("utf-8")
 
 
-def feedback_box(page_name: str, thanks: bool) -> str:
+def footer(v: dict, page_name: str, thanks: bool) -> str:
+    admin = ""
+    if v["role"] == "admin":
+        admin = ('<div class="admin"><form method="post" action="/refresh" data-busy="Searching '
+                 'recipe sites for new options for everyone. This takes a minute or two.">'
+                 '<button type="submit">Find new options</button></form>'
+                 '<a href="/feedback">Read feedback</a></div>')
     if thanks:
-        return '<p class="note noprint">Thanks for the feedback!</p>'
-    return f"""<details class="fb noprint"><summary>Something look wrong? Send feedback</summary>
+        fb = '<p class="note">Thanks for the feedback!</p>'
+    else:
+        fb = f"""<details class="fb"><summary>Something look wrong? Send feedback</summary>
 <form method="post" action="/feedback">
   <input type="hidden" name="page" value="{esc(page_name)}">
   <input name="name" maxlength="60" placeholder="Your name (optional)">
   <textarea name="message" rows="4" maxlength="2000" required
     placeholder="e.g. the chicken recipe was a side dish, the list said 3 onions but needed 1..."></textarea>
-  <div><button type="submit">Send</button></div>
+  <div><button type="submit">Send feedback</button></div>
 </form></details>"""
+    return f'<footer class="noprint">{fb}{admin}</footer>'
 
 
 def login_page(error: str = "") -> bytes:
     err = f'<p class="error">{esc(error)}</p>' if error else ""
-    return page("Dinner planner", f"""<div class="panel">
+    return page("Dinner planner", f"""<div class="login"><div class="panel">
+{LOGO}
 <h1>Dinner planner</h1>
-<p class="sub">This week's dinners from what's on sale at Kroger.</p>{err}
-<form method="post" action="/login" style="display:grid;gap:10px">
-  <label>Passcode <input type="password" name="code" autofocus required></label>
+<p class="sub">Pick this week's dinners from what's on sale at Kroger, and get one shopping list.</p>{err}
+<form method="post" action="/login">
+  <label>Passcode <input type="password" name="code" autofocus required autocomplete="current-password"></label>
   <button class="primary" type="submit">Come in</button>
-</form></div>""")
+</form></div></div>""", bare=True)
 
 
 def options_page(v: dict, thanks: bool) -> bytes:
     opts = this_week()["options"]
     if not opts:
-        grid = ('<p class="empty">No dinner options yet this week - check back soon.</p>'
-                if v["role"] != "admin" else
-                '<p class="empty">No dinner options yet. Click <b>Find new options</b> '
-                'to search for recipes.</p>')
+        grid = ('<p class="empty">This week\'s dinners are still being picked - check back in a '
+                'few minutes.</p>' if v["role"] != "admin" else
+                '<p class="empty">No dinner options yet. Use <b>Find new options</b> below to '
+                'search for recipes.</p>')
     else:
         cards = []
         for rec in opts:
             checked = " checked" if str(rec["id"]) in v["picked"] else ""
             cards.append(f"""<label class="card">
   <input type="checkbox" name="pick" value="{esc(rec["id"])}" form="build"{checked}>
-  {image_tag(rec, "photo")}
+  {image_tag(rec, "photo")}<span class="tick">{ICON_CHECK}</span>
   <div class="body"><div class="title">{esc(rec.get("title") or "")}</div>
   <div class="meta">{source_line(rec)}</div></div></label>""")
         grid = f'<div class="grid">{"".join(cards)}</div>'
-    buttons = []
-    if v["result"]:
-        buttons.append('<a class="btn" href="/list">See my last list</a>')
-    if v["role"] == "admin":
-        buttons.append('<form method="post" action="/refresh" data-busy="Searching recipe '
-                       'sites for new options for everyone. This takes a minute or two.">'
-                       '<button type="submit">Find new options</button></form>')
-        buttons.append('<a class="btn" href="/feedback">Read feedback</a>')
-    actions = f'<div class="actions noprint">{"".join(buttons)}</div>' if buttons else ""
+    last = ('<div class="actions"><a class="btn" href="/list">See my last list →</a></div>'
+            if v["result"] else "")
     body = f"""<h1>This week's dinners</h1>
-<p class="sub">Built from what's on sale at Kroger. Tick the ones you want.</p>
-{grid}{actions}{feedback_box("options", thanks)}
+<p class="sub">Every dinner is built around something on sale at Kroger. Pick the ones you
+want and we'll make one shopping list for all of them.</p>
+{grid}{last}{footer(v, "options", thanks)}
 <form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes about 30 seconds.">
 <div class="bar"><div class="inner">
   <span id="count"></span><span class="spacer"></span>
-  <label>Servings each <input type="number" name="servings" min="1" max="12" value="{esc(v['servings'])}"></label>
+  <span class="stepper">Servings
+    <span class="ctl"><button type="button" data-step="-1" aria-label="Fewer servings">−</button>
+    <input type="number" name="servings" min="1" max="12" value="{esc(v['servings'])}" aria-label="Servings per dinner">
+    <button type="button" data-step="1" aria-label="More servings">+</button></span></span>
   <button class="primary" id="go" type="submit">Build my list</button>
 </div></div></form>"""
     script = """
@@ -397,10 +527,14 @@ const boxes = document.querySelectorAll('input[name=pick]');
 function update() {
   const n = [...boxes].filter(b => b.checked).length;
   document.getElementById('count').textContent =
-    n ? n + (n === 1 ? ' dinner' : ' dinners') + ' picked' : 'Pick at least one dinner';
+    n ? n + (n === 1 ? ' dinner' : ' dinners') + ' picked' : 'Pick your dinners';
   document.getElementById('go').disabled = !n;
 }
 boxes.forEach(b => b.addEventListener('change', update)); update();
+const servings = document.querySelector('input[name=servings]');
+document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+  servings.value = Math.min(12, Math.max(1, (+servings.value || 4) + +b.dataset.step));
+}));
 """
     return page("Pick dinners", body, script)
 
@@ -412,9 +546,10 @@ def list_page(v: dict, thanks: bool) -> bytes:
   <div class="title">{esc(rec.get("title") or "")}</div><div class="meta">{source_line(rec)}</div>
   </div></div>""" for rec in plan)
 
-    def item(s, extra=""):
-        return (f'<li><label><input type="checkbox"><span><b>{esc(s["name"])}</b> '
-                f'<span class="qty">- {esc(s["quantity"])}</span>{extra}</span></label>')
+    def item(s, deal="", pill=""):
+        return (f'<li><label class="item"><input type="checkbox"><span class="box">{ICON_CHECK}</span>'
+                f'<span class="what"><span class="name">{esc(s["name"])}</span> '
+                f'<span class="qty">· {esc(s["quantity"])}</span>{deal}</span>{pill}</label></li>')
 
     parts = []
     on_sale = [s for s in shopping if s["sale"]]
@@ -422,34 +557,36 @@ def list_page(v: dict, thanks: bool) -> bytes:
         lis = []
         for s in on_sale:
             sale = s["sale"]
-            gain = (f' <span class="saved">save ${sale["saved"]:.2f}</span>'
+            pill = (f'<span class="pill">save ${sale["saved"]:.2f}</span>'
                     if sale["saved"] >= 0.01 else "")
-            ends = f', sale ends {esc(sale["expires"])}' if sale["expires"] else ""
-            lis.append(item(s, gain) + f'<div class="deal">{esc(sale["product"])}: '
-                       f'{esc(price_str(sale))}{ends}</div></li>')
+            ends = f' · ends {esc(nice_date(sale["expires"]))}' if sale["expires"] else ""
+            deal = (f'<span class="deal">{esc(sale["product"])} · {esc(price_str(sale))}'
+                    f'{ends}</span>')
+            lis.append(item(s, deal, pill))
         parts.append(f'<h3>On sale this week</h3><ul class="list">{"".join(lis)}</ul>')
     aisles = {}
     for s in shopping:
         if not s["sale"] and not s.get("pantry"):
             aisles.setdefault(s["aisle"], []).append(s)
     for aisle, items in aisles.items():
-        lis = "".join(item(s) + "</li>" for s in items)
-        parts.append(f'<h3>{esc(aisle)}</h3><ul class="list">{lis}</ul>')
+        parts.append(f'<h3>{esc(aisle)}</h3><ul class="list">{"".join(item(s) for s in items)}</ul>')
     pantry = [s for s in shopping if s.get("pantry")]
     if pantry:
-        lis = "".join(item(s) + "</li>" for s in pantry)
-        parts.append(f'<h3>Check your pantry first</h3><ul class="list">{lis}</ul>')
+        parts.append(f'<h3>Check your pantry first</h3><ul class="list">'
+                     f'{"".join(item(s) for s in pantry)}</ul>')
 
-    banner = (f'<div class="save"><b>You save about ${saved:.2f}</b><br>'
-              f'${cost:.2f} at sale price instead of ${cost + saved:.2f}, '
-              f'across {len(on_sale)} sale items.</div>' if saved else "")
+    banner = (f'<div class="save"><div class="amount">${saved:.2f}</div><div>'
+              f'<div class="label">saved with this week\'s sales</div>'
+              f'<div class="detail">${cost:.2f} at sale price instead of ${cost + saved:.2f}, '
+              f'across {len(on_sale)} sale items</div></div></div>' if saved else "")
+    n = len(plan)
     body = f"""<h1>Your shopping list</h1>
-<p class="sub">{len(plan)} {"dinner" if len(plan) == 1 else "dinners"}, {esc(servings)} servings each · {len(shopping)} items</p>
+<p class="sub">{n} {"dinner" if n == 1 else "dinners"}, {esc(servings)} servings each · {len(shopping)} items</p>
 {banner}
 <div class="actions"><a class="btn" href="/">← Change dinners</a>
 <button type="button" onclick="window.print()">Print</button></div>
 <h2>Dinners</h2><div class="chosen">{rows}</div>
-<h2>Shopping list</h2>{"".join(parts)}{feedback_box("list", thanks)}"""
+<h2>Shopping list</h2>{"".join(parts)}{footer(v, "list", thanks)}"""
     return page("Shopping list", body)
 
 
@@ -463,12 +600,13 @@ def feedback_list_page() -> bytes:
     table = (f"<table><tr><th>When (UTC)</th><th>Who</th><th>Page</th><th>Message</th></tr>"
              f"{trs}</table>" if rows else '<p class="empty">No feedback yet.</p>')
     return page("Feedback", f"""<h1>Feedback</h1>
-<div class="actions"><a class="btn" href="/">← Back</a></div><h2>{len(rows)} messages</h2>{table}""")
+<p class="sub">{len(rows)} {"message" if len(rows) == 1 else "messages"} from testers.</p>
+{table}<div class="actions"><a class="btn" href="/">← Back</a></div>""")
 
 
 def error_page(message: str) -> bytes:
     return page("Something went wrong", f"""<h1>Something went wrong</h1>
-<p class="empty">{esc(message)}</p><p><a class="btn" href="/">← Back</a></p>""")
+<p class="empty">{esc(message)}</p><div class="actions"><a class="btn" href="/">← Back</a></div>""")
 
 
 # ---------------------------------------------------------------- web server
