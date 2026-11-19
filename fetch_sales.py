@@ -175,6 +175,23 @@ def extract_sale_items(products: list, term: str, location_id: str) -> list:
     return out
 
 
+def deliverable_ids(token: str, product_ids: list, delivery_location: str) -> set:
+    """Products the delivery location can bring to your door. Delivery hubs (e.g. the
+    Birmingham Spoke) report availability but no prices, so prices come from a store in
+    the same Kroger region (KROGER_LOCATION_ID) and this check removes what can't be
+    delivered - mostly butcher/seafood counter items."""
+    out = set()
+    for i in range(0, len(product_ids), 50):
+        query = urllib.parse.urlencode({"filter.productId": ",".join(product_ids[i:i + 50]),
+                                        "filter.locationId": delivery_location})
+        resp = http_json(f"{KROGER_PRODUCTS_URL}?{query}",
+                         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        for p in resp.get("data", []):
+            if any((it.get("fulfillment") or {}).get("delivery") for it in p.get("items", [])):
+                out.add(p.get("productId"))
+    return out
+
+
 # ---------------------------------------------------------------- normalization
 
 def is_excluded(description: str) -> bool:
@@ -429,6 +446,15 @@ def main() -> None:
         print(f"  {term:<18} {len(products):>3} products, {len(found):>2} on sale")
         items.extend(found)
     items = dedupe(items)
+
+    delivery = os.environ.get("KROGER_DELIVERY_LOCATION_ID")
+    if delivery:
+        ok = deliverable_ids(token, list(dict.fromkeys(i["product_id"] for i in items)), delivery)
+        dropped = [i for i in items if i["product_id"] not in ok]
+        items = [i for i in items if i["product_id"] in ok]
+        print(f"\nDelivery check: {len(dropped)} sale items can't be delivered - dropped, e.g.:")
+        for it in dropped[:5]:
+            print(f"    - {it['description'][:70]}")
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if api_key and not args.no_llm:

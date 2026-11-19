@@ -1,14 +1,17 @@
 # Meal Planner - project notes for Claude
 
 Side project: weekly dinner plans built from what's on sale at the user's Kroger
-(Auburn store, location 01100260), with a combined shopping list. Original design
+(prices from the Auburn store 01100260 - Kroger prices the Atlanta region the same,
+verified 204/204 identical vs the Atlanta Shed; the user actually orders Kroger delivery
+to 35209, served by the Birmingham Spoke 540FC242, which reports availability but no prices), with a combined shopping list. Original design
 notes live in the Google Doc "On sale recipes app".
 
 ## Files
 - `fetch_sales.py` - Stages 1-3. Sweeps the Kroger Products API across ~20 ingredient
   terms, keeps items where promo < regular, normalizes each product with Claude
   (specific name / base name / role: main, side, staple), saves to `meal_planner.db`.
-  Keyword exclusions (EXCLUDE_WORDS) also run after Claude as a safety net.
+  If KROGER_DELIVERY_LOCATION_ID is set, sale items the hub can't deliver (butcher/seafood
+  counter items) are dropped. Keyword exclusions (EXCLUDE_WORDS) also run after Claude as a safety net.
 - `make_plan.py` - Stages 4-6. Default `--source web`: Claude (web_search server tool)
   picks N dinners with different on-sale mains and returns 4 recipe URLs each; we fetch
   each page with an honest User-Agent and read its schema.org Recipe JSON-LD (image,
@@ -21,7 +24,7 @@ notes live in the Google Doc "On sale recipes app".
 - `planner_app.py` - local web page (stdlib http.server, 127.0.0.1:8765). Finds ~8
   options via `find_dinners(per_main=2)`, caches them in `dinner_options` keyed by the
   sales' fetched_at, user ticks dinners -> `make_shopping_list` -> list page + meal_plan.md.
-- `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID, SPOONACULAR_API_KEY,
+- `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID / DELIVERY_LOCATION_ID, SPOONACULAR_API_KEY,
   ANTHROPIC_API_KEY, ANTHROPIC_MODEL. Never print or commit these.
 
 ## Conventions
