@@ -436,7 +436,7 @@ Target: every recipe scaled to {servings} servings.
 RECIPES (ingredient lines as written; each recipe's own servings in brackets):
 {recipes}
 
-ON SALE THIS WEEK at the store (id: product - price (size, unit price)):
+ON SALE THIS WEEK at the store (id: product - price PER LB or PER PACKAGE (size; unit price)):
 {sales}
 
 Build the list:
@@ -460,14 +460,14 @@ swap, name the sale product in "item" and add the original in brackets, e.g. \
 "penne pasta (instead of farfalle)". Only add brackets for a real swap to a different \
 kind of product - not for a color, brand or "penne" vs "penne rigate". Pick plain \
 versions over flavored ones.
-- When several sale products fit, compare their unit prices (after the size) and pick \
+- When several sale products fit, compare their unit prices and pick \
 the lowest unit price among packages that cover the amount needed without buying more \
 than about twice that amount (an 8 lb bag is not a deal for a recipe that needs 1 lb). \
 Frozen fish and shrimp are fine. Then give "buy" in that product's packages ("1 dozen" \
 eggs, not "3").
 - "sale_units": for a sale item, how much of that sale product you're buying as a \
-plain number - pounds if its price is per lb ("/lb"), otherwise number of packages. \
-null when "sale" is null.
+plain number: pounds for PER LB items, number of packages for PER PACKAGE items (a \
+2 lb bag priced per package is 1, not 2). null when "sale" is null.
 - "aisle": a short store section such as Produce, Meat & Seafood, Dairy, Pasta & Rice, \
 Canned Goods, Spices, Condiments, Frozen, Bakery.
 - "recipes": the recipe numbers that use it.
@@ -510,11 +510,15 @@ def build_shopping_list_claude(recipes: list, sales: list, servings: int):
                  for i in rec.get("extendedIngredients", [])]
         rec_text.append(f"{n}. {rec['title']} [{rec.get('servings') or '?'} servings]\n"
                         + "\n".join(lines))
-    sale_text = "\n".join(
-        f"S{i}: {s['description']} - ${s['promo_price']:.2f}"
-        f"{'/lb' if s['sold_by'] == 'WEIGHT' else ''}"
-        f" ({', '.join(x for x in (s['size'], unit_price(s)) if x)})"
-        for i, s in enumerate(sales))
+    # Say plainly how each item is priced: a package price with a "/lb" unit price next
+    # to it was read as priced by the pound, doubling the savings on a 2 lb bag
+    def sale_line(i, s):
+        if s["sold_by"] == "WEIGHT":
+            return f"S{i}: {s['description']} - ${s['promo_price']:.2f} PER LB"
+        per = unit_price(s)
+        return (f"S{i}: {s['description']} - ${s['promo_price']:.2f} PER PACKAGE "
+                f"({s['size']}{'; works out to ' + per if per else ''})")
+    sale_text = "\n".join(sale_line(i, s) for i, s in enumerate(sales))
     prompt = SHOP_PROMPT.format(servings=servings, recipes="\n".join(rec_text), sales=sale_text)
     try:
         rows = parse_json_array(call_claude(prompt))

@@ -42,10 +42,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import fetch_sales
 from fetch_sales import DB_PATH, HERE, load_env, require_env
-from make_plan import (find_dinners, load_sales, make_shopping_list, price_str,
-                       save_plan, savings, write_markdown)
+from concurrent.futures import ThreadPoolExecutor
+
+from make_plan import (build_shopping_list, build_shopping_list_claude, find_dinners,
+                       load_sales, make_shopping_list, price_str, save_plan, savings,
+                       write_markdown)
 
 PORT = 8765
+ESTIMATE_SERVINGS = 4   # the "Save $X" on each dinner card is for this many servings
 COOKIE = "mp_visitor"
 COOKIE_DAYS = 90
 
@@ -115,6 +119,7 @@ def search_options() -> None:
         print(f"\nLooking for {w['count']} dinner options...")
         options = find_dinners(w["sales"], w["count"], per_main=2)
         if options:
+            add_savings(options, w["sales"])
             con = connect()
             with con:
                 con.execute("INSERT INTO dinner_options VALUES (?, ?, ?)",
@@ -122,6 +127,37 @@ def search_options() -> None:
             con.close()
         print(f"Found {len(options)} options.\n")
         this_week()
+
+
+def add_savings(options: list, sales: list) -> None:
+    """Each dinner's own sale savings ("saves"), shown on its card: one small shopping
+    list per dinner, a few at a time. Runs once a week and is shared by everyone."""
+    print(f"Working out the savings for each of the {len(options)} dinners...")
+
+    def one(rec):
+        try:
+            shopping = (build_shopping_list_claude([rec], sales, ESTIMATE_SERVINGS)
+                        or build_shopping_list([rec], sales, ESTIMATE_SERVINGS))
+            rec["saves"] = savings(shopping)[0]
+        except Exception as e:  # a card without a number is fine
+            print(f"  ! Couldn't work out savings for {rec.get('title')}: {e}")
+            rec["saves"] = None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, options))
+
+
+def fill_missing_savings() -> None:
+    """Options found before per-dinner savings existed get their numbers added."""
+    with search_lock:
+        w = this_week()
+        if not w["options"] or all("saves" in r for r in w["options"]):
+            return
+        add_savings(w["options"], w["sales"])
+        con = connect()
+        with con:
+            con.execute("UPDATE dinner_options SET recipes = ? WHERE created_at = ?",
+                        (json.dumps(w["options"]), w["options_at"]))
+        con.close()
 
 
 def week_start() -> datetime:
@@ -146,6 +182,7 @@ def auto_update() -> None:
                 search_options()
             elif not week["fresh"]:
                 search_options()
+            fill_missing_savings()
         except BaseException as e:  # fetch_sales exits on config problems; keep serving
             if isinstance(e, KeyboardInterrupt):
                 raise
@@ -319,6 +356,9 @@ h3 { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: u
         transition: background .15s; }
 .tick svg { width: 18px; height: 18px; stroke-width: 3; }
 .card input:checked ~ .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.saves { position: absolute; top: 12px; left: 12px; background: var(--card); color: var(--sale);
+         font-weight: 700; font-size: .85rem; padding: 4px 11px; border-radius: 999px;
+         box-shadow: 0 1px 6px rgba(0,0,0,.25); }
 .photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); }
 .card .body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .title { font-weight: 600; font-size: 1.05rem; line-height: 1.3; }
@@ -527,6 +567,11 @@ def login_page(error: str = "") -> bytes:
 </form></div></div>""", bare=True)
 
 
+def saves_badge(rec: dict) -> str:
+    saved = rec.get("saves")
+    return f'<span class="saves">Save ${saved:.2f}</span>' if saved and saved >= 0.5 else ""
+
+
 def options_page(v: dict, thanks: bool) -> bytes:
     opts = this_week()["options"]
     if not opts:
@@ -540,7 +585,7 @@ def options_page(v: dict, thanks: bool) -> bytes:
             checked = " checked" if str(rec["id"]) in v["picked"] else ""
             cards.append(f"""<label class="card">
   <input type="checkbox" name="pick" value="{esc(rec["id"])}" form="build"{checked}>
-  {image_tag(rec, "photo")}<span class="tick">{ICON_CHECK}</span>
+  {image_tag(rec, "photo")}<span class="tick">{ICON_CHECK}</span>{saves_badge(rec)}
   <div class="body"><div class="title">{esc(rec.get("title") or "")}</div>
   <div class="meta">{source_line(rec)}</div></div></label>""")
         grid = f'<div class="grid">{"".join(cards)}</div>'
@@ -548,7 +593,8 @@ def options_page(v: dict, thanks: bool) -> bytes:
             if v["result"] else "")
     body = f"""<h1>This week's dinners</h1>
 <p class="sub">Every dinner is built around something on sale at Kroger. Pick the ones you
-want and we'll make one shopping list for all of them.</p>
+want and we'll make one shopping list for all of them. Savings shown are for
+{ESTIMATE_SERVINGS} servings of each dinner.</p>
 {grid}{last}{footer(v, "options", thanks)}
 <form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes about 30 seconds.">
 <div class="bar"><div class="inner">
@@ -841,6 +887,7 @@ def main() -> None:
         sys.exit("No sales yet - run  python fetch_sales.py  first.")
     elif w["fresh"]:
         print(f"Using the {len(w['options'])} dinner options already found for this week's sales.")
+        fill_missing_savings()
     else:
         search_options()
     if not passcodes():
