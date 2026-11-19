@@ -254,6 +254,12 @@ FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
          '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@'
          '9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">')
 
+DARK = """
+    --bg: #151714; --card: #1f221e; --text: #eef0ea; --muted: #a3a89f; --line: #30342e;
+    --accent: #6fcf97; --accent-ink: #0f1a13; --accent-soft: #1d3326; --sale: #fb923c;
+    --sale-soft: #3a2416; --scrim: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0,0,0,.3);
+"""
+
 STYLE = """
 :root {
   --bg: #faf7f2; --card: #ffffff; --text: #1f2a24; --muted: #6b7069; --line: #ebe5da;
@@ -264,12 +270,18 @@ STYLE = """
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #151714; --card: #1f221e; --text: #eef0ea; --muted: #a3a89f; --line: #30342e;
-    --accent: #6fcf97; --accent-ink: #0f1a13; --accent-soft: #1d3326; --sale: #fb923c;
-    --sale-soft: #3a2416; --scrim: rgba(0, 0, 0, .6); --shadow: 0 1px 2px rgba(0,0,0,.3);
-  }
+  :root:not([data-theme="light"]) { DARK }
+  :root:not([data-theme="light"]) .theme .sun { display: block; }
+  :root:not([data-theme="light"]) .theme .moon { display: none; }
 }
+:root[data-theme="dark"] { DARK }
+:root[data-theme="dark"] .theme .sun { display: block; }
+:root[data-theme="dark"] .theme .moon { display: none; }
+.theme { width: 38px; height: 38px; padding: 0; border-radius: 50%; flex: none; }
+.theme svg { width: 18px; height: 18px; }
+.theme .sun { display: none; }
+.top .right { display: flex; align-items: center; gap: 10px; }
+.corner { position: fixed; top: 16px; right: 16px; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--body);
        -webkit-font-smoothing: antialiased; }
@@ -428,7 +440,30 @@ th { border-top: 0; font-size: .8rem; color: var(--muted); text-transform: upper
 }
 """
 
+STYLE = STYLE.replace("DARK", DARK.strip())
+
+# The visitor's light/dark choice is kept in their browser only; without it the
+# page follows the device's setting
+THEME_HEAD = """<script>
+try { const t = localStorage.getItem('mp-theme'); if (t) document.documentElement.dataset.theme = t; }
+catch (e) {}
+</script>"""
+THEME_BUTTON = ('<button class="theme" type="button" onclick="toggleTheme()" '
+                'aria-label="Switch between light and dark" title="Light / dark">'
+                '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true">'
+                '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'
+                '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/>'
+                '<path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2'
+                'M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>')
+
 BUSY_JS = """
+function toggleTheme() {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark'
+                                  : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark';
+  try { localStorage.setItem('mp-theme', root.dataset.theme); } catch (e) {}
+}
 document.querySelectorAll('form[data-busy]').forEach(f => f.addEventListener('submit', () => {
   document.querySelector('#busy p').textContent = f.dataset.busy;
   document.getElementById('busy').style.display = 'flex';
@@ -443,7 +478,8 @@ def week_label() -> str:
 
 def header() -> str:
     return (f'<header class="top"><div class="brand">{LOGO}Dinner planner</div>'
-            f'<div class="week">{esc(week_label())}</div></header>')
+            f'<div class="right"><div class="week">{esc(week_label())}</div>{THEME_BUTTON}</div>'
+            f'</header>')
 
 
 def page(title: str, body: str, script: str = "", bare: bool = False) -> bytes:
@@ -451,7 +487,7 @@ def page(title: str, body: str, script: str = "", bare: bool = False) -> bytes:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{esc(title)}</title>{FONTS}<style>{STYLE}</style></head>
+<title>{esc(title)}</title>{THEME_HEAD}{FONTS}<style>{STYLE}</style></head>
 <body><main>{content}</main>
 <div id="busy"><div><div class="spinner"></div><b>Working on it…</b><p></p></div></div>
 <script>{BUSY_JS}{script}</script></body></html>""".encode("utf-8")
@@ -480,7 +516,8 @@ def footer(v: dict, page_name: str, thanks: bool) -> str:
 
 def login_page(error: str = "") -> bytes:
     err = f'<p class="error">{esc(error)}</p>' if error else ""
-    return page("Dinner planner", f"""<div class="login"><div class="panel">
+    return page("Dinner planner", f"""<div class="corner">{THEME_BUTTON}</div>
+<div class="login"><div class="panel">
 {LOGO}
 <h1>Dinner planner</h1>
 <p class="sub">Pick this week's dinners from what's on sale at Kroger, and get one shopping list.</p>{err}
