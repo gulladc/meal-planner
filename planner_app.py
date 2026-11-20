@@ -41,6 +41,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import fetch_sales
+import kroger_cart
 from fetch_sales import DB_PATH, HERE, load_env, require_env
 from concurrent.futures import ThreadPoolExecutor
 
@@ -84,7 +85,11 @@ def setup_db() -> None:
         # Added later: a visitor's own options (after "Find new options") and search count
         cols = {r[1] for r in con.execute("PRAGMA table_info(visitors)")}
         for col, kind in (("options", "TEXT"), ("options_week", "TEXT"),
-                          ("searches_day", "TEXT"), ("searches", "INTEGER")):
+                          ("searches_day", "TEXT"), ("searches", "INTEGER"),
+                          # Kroger cart: their sign-in tokens and when this list went in
+                          ("kroger_access", "TEXT"), ("kroger_refresh", "TEXT"),
+                          ("kroger_expires", "REAL"), ("kroger_state", "TEXT"),
+                          ("cart_added", "TEXT")):
             if col not in cols:
                 con.execute(f"ALTER TABLE visitors ADD COLUMN {col} {kind}")
         con.execute("""CREATE TABLE IF NOT EXISTS feedback (
@@ -235,20 +240,27 @@ def load_visitor(sid: str):
     v["result"] = json.loads(v["result"]) if v["result"] else None
     v["options"] = json.loads(v["options"]) if v.get("options") else None
     v["searches"] = v.get("searches") or 0
+    for col in ("kroger_state", "cart_added"):
+        v[col] = json.loads(v[col]) if v.get(col) else None
     return v
 
 
+VISITOR_COLUMNS = ("sid", "role", "picked", "servings", "result", "builds_day", "builds",
+                   "created_at", "seen_at", "options", "options_week", "searches_day",
+                   "searches", "kroger_access", "kroger_refresh", "kroger_expires",
+                   "kroger_state", "cart_added")
+
+
 def save_visitor(v: dict) -> None:
+    row = dict(v, picked=json.dumps(sorted(v["picked"])), seen_at=now(),
+               searches=v.get("searches") or 0)
+    for col in ("result", "options", "kroger_state", "cart_added"):
+        row[col] = json.dumps(v[col]) if v.get(col) else None
     con = connect()
     with con:
-        con.execute("INSERT OR REPLACE INTO visitors (sid, role, picked, servings, result,"
-                    " builds_day, builds, created_at, seen_at, options, options_week,"
-                    " searches_day, searches) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (v["sid"], v["role"], json.dumps(sorted(v["picked"])), v["servings"],
-                     json.dumps(v["result"]) if v["result"] else None,
-                     v["builds_day"], v["builds"], v["created_at"], now(),
-                     json.dumps(v["options"]) if v.get("options") else None,
-                     v.get("options_week"), v.get("searches_day"), v.get("searches") or 0))
+        con.execute(f"INSERT OR REPLACE INTO visitors ({', '.join(VISITOR_COLUMNS)})"
+                    f" VALUES ({', '.join('?' * len(VISITOR_COLUMNS))})",
+                    [row.get(c) for c in VISITOR_COLUMNS])
     con.close()
 
 
@@ -257,7 +269,9 @@ def new_visitor() -> dict:
     return {"sid": secrets.token_urlsafe(24), "role": None if passcodes() else "admin",
             "picked": set(), "servings": 4, "result": None, "builds_day": None,
             "builds": 0, "created_at": now(), "options": None, "options_week": None,
-            "searches_day": None, "searches": 0}
+            "searches_day": None, "searches": 0, "kroger_access": None,
+            "kroger_refresh": None, "kroger_expires": None, "kroger_state": None,
+            "cart_added": None}
 
 
 def options_for(v: dict) -> list:
@@ -510,6 +524,16 @@ input[type=password], textarea, .fb input { width: 100%; font: inherit; padding:
 input[type=password]:focus, textarea:focus, .fb input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .error { color: var(--sale); background: var(--sale-soft); padding: 8px 12px; border-radius: 10px; }
 .note { background: var(--accent-soft); border-radius: 12px; padding: 10px 14px; margin: 28px 0 0; }
+.cart { display: flex; align-items: center; gap: 14px 18px; flex-wrap: wrap; margin: 18px 0 0;
+        padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.cart .say { flex: 1 1 260px; color: var(--muted); font-size: .92rem; }
+.cart .say b { color: var(--text); display: flex; align-items: center; gap: 6px; font-size: 1rem;
+               margin-bottom: 2px; }
+.cart .say b svg { width: 18px; height: 18px; fill: none; stroke: var(--accent); stroke-width: 2.6; }
+.cart .say a { color: var(--accent); font-weight: 600; }
+.cart form { margin: 0; }
+.cart .error { flex-basis: 100%; margin: 0; }
+@media (max-width: 560px) { .cart form, .cart button { width: 100%; } }
 footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); display: flex;
          gap: 10px 22px; flex-wrap: wrap; align-items: flex-start; color: var(--muted); font-size: .92rem; }
 footer .admin { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
@@ -559,6 +583,8 @@ document.querySelectorAll('form[data-busy]').forEach(f => f.addEventListener('su
     (e.submitter && e.submitter.dataset.busy) || f.dataset.busy;
   document.getElementById('busy').style.display = 'flex';
 }));
+// Coming back with the Back button (e.g. from Kroger's sign-in): don't leave "working" up
+addEventListener('pageshow', () => { document.getElementById('busy').style.display = 'none'; });
 """
 
 
@@ -699,7 +725,45 @@ document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click'
     return page("Pick dinners", body, script)
 
 
-def list_page(v: dict, thanks: bool) -> bytes:
+CART_NOTES = {
+    "declined": "Kroger sign-in was cancelled, so nothing was added.",
+    "expired": "That Kroger sign-in link expired - please try again.",
+}
+
+
+def cart_panel(v: dict, items: int, note: str) -> str:
+    """The "add to my Kroger cart" box on the list page."""
+    if not items or not kroger_cart.enabled():
+        return ""
+    things = f"{items} sale {'item' if items == 1 else 'items'}"
+    err = f'<p class="error">{esc(CART_NOTES[note])}</p>' if note in CART_NOTES else ""
+    added = v.get("cart_added")
+    if added:
+        n = added["count"]
+        say = (f'<b>{ICON_CHECK} Added {n} {"item" if n == 1 else "items"} to your Kroger cart on'
+               f' {esc(nice_date(added["at"]))}</b>Open <a href="https://www.kroger.com/cart" '
+               f'target="_blank" rel="noopener">your Kroger cart</a> to check amounts, pick a '
+               f'delivery time and check out.')
+        button = ('<button type="submit" data-again>Add them again</button>')
+    else:
+        say = (f'<b>Send the {things} to your Kroger cart</b>The first time, Kroger asks you to '
+               f'sign in and allow it. Nothing is bought - you check out on kroger.com.')
+        button = f'<button class="cta" type="submit">Add {things} to my Kroger cart</button>'
+    return (f'<div class="cart noprint">{err}<div class="say">{say}</div>'
+            f'<form method="post" action="/cart" data-busy="Adding items to your Kroger cart...">'
+            f'{button}</form></div>')
+
+
+CART_JS = """
+const again = document.querySelector('[data-again]');
+if (again) again.addEventListener('click', e => {
+  if (!confirm('Add these items to your Kroger cart again? They would go on top of the ones already there.'))
+    e.preventDefault();
+});
+"""
+
+
+def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
     plan, shopping, servings = v["result"]
     saved, cost = savings(shopping)
     rows = "".join(f"""<div class="row">{image_tag(rec, "thumb")}<div>
@@ -742,12 +806,12 @@ def list_page(v: dict, thanks: bool) -> bytes:
     n = len(plan)
     body = f"""<h1>Your shopping list</h1>
 <p class="sub">{n} {"dinner" if n == 1 else "dinners"}, {esc(servings)} servings each · {len(shopping)} items</p>
-{banner}
+{banner}{cart_panel(v, len(on_sale), cart_note)}
 <div class="actions"><a class="btn" href="/">← Change dinners</a>
 <button type="button" onclick="window.print()">Print</button></div>
 <h2>Dinners</h2><div class="chosen">{rows}</div>
 <h2>Shopping list</h2>{"".join(parts)}{footer(v, "list", thanks)}"""
-    return page("Shopping list", body)
+    return page("Shopping list", body, CART_JS)
 
 
 def feedback_list_page() -> bytes:
@@ -827,6 +891,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         path, _, query = self.path.partition("?")
+        params = urllib.parse.parse_qs(query)
         thanks = "thanks=1" in query
         if path == "/favicon.ico":
             self.send_response(404)
@@ -837,7 +902,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.send_page(options_page(v, thanks))
         elif path == "/list" and v["result"]:
-            self.send_page(list_page(v, thanks))
+            self.send_page(list_page(v, thanks, (params.get("cart") or [""])[0]))
+        elif path == "/kroger/callback":
+            self.kroger_callback(params)
         elif path == "/list":
             self.go_to("/")
         elif path == "/feedback" and v["role"] == "admin":
@@ -859,6 +926,8 @@ class Handler(BaseHTTPRequestHandler):
             self.feedback(form)
         elif self.path == "/more":
             self.more(form)
+        elif self.path == "/cart" and v["result"] and kroger_cart.enabled():
+            self.cart()
         elif self.path == "/refresh" and v["role"] == "admin":
             search_options()
             self.go_to("/")
@@ -917,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
         saved, _ = savings(shopping)
         print(f"Done: {len(shopping)} items, saves about ${saved:.2f}\n")
         v.update(picked=set(picked), servings=servings, result=[plan, shopping, servings],
-                 builds=v["builds"] + 1)
+                 builds=v["builds"] + 1, cart_added=None)
         save_visitor(v)
         self.go_to("/list")
 
@@ -953,6 +1022,73 @@ class Handler(BaseHTTPRequestHandler):
         save_visitor(v)
         print(f"Done: {len(new)} new options.")
         self.go_to("/")
+
+    # -- Kroger cart
+
+    def kroger_sign_in(self) -> None:
+        """Send the visitor to Kroger to allow adding to their cart; back at /kroger/callback."""
+        v = self.visitor
+        redirect = kroger_cart.redirect_uri()
+        v["kroger_state"] = {"state": secrets.token_urlsafe(24), "redirect": redirect}
+        save_visitor(v)
+        self.go_to(kroger_cart.authorize_url(redirect, v["kroger_state"]["state"]))
+
+    def kroger_token(self):
+        """A working access token for this visitor, renewing it if needed; None = sign in."""
+        v = self.visitor
+        if v.get("kroger_access") and time.time() < (v.get("kroger_expires") or 0):
+            return v["kroger_access"]
+        if v.get("kroger_refresh"):
+            try:
+                tok = kroger_cart.refresh(v["kroger_refresh"])
+            except kroger_cart.NeedsSignIn:
+                return None
+            v.update(kroger_access=tok["access"], kroger_refresh=tok["refresh"],
+                     kroger_expires=tok["expires"])
+            save_visitor(v)
+            return tok["access"]
+        return None
+
+    def add_list_to_cart(self, token: str) -> None:
+        v = self.visitor
+        shopping = v["result"][1]
+        items = kroger_cart.cart_items(shopping, this_week()["sales"])
+        if not items:
+            return self.send_page(error_page("This list has no sale items to add."), 400)
+        kroger_cart.add_to_cart(token, items)
+        print(f"Added {len(items)} items to a Kroger cart.")
+        v["cart_added"] = {"at": now(), "count": len(items)}
+        save_visitor(v)
+        self.go_to("/list")
+
+    def cart(self) -> None:
+        token = self.kroger_token()
+        if not token:
+            return self.kroger_sign_in()
+        try:
+            self.add_list_to_cart(token)
+        except kroger_cart.NeedsSignIn:  # Kroger no longer accepts it - sign in again
+            self.visitor.update(kroger_access=None, kroger_refresh=None, kroger_expires=None)
+            self.kroger_sign_in()
+
+    def kroger_callback(self, params: dict) -> None:
+        v = self.visitor
+        pending = v.get("kroger_state") or {}
+        state = (params.get("state") or [""])[0]
+        if not pending or not hmac.compare_digest(state.encode(), pending["state"].encode()):
+            return self.go_to("/list?cart=expired" if v["result"] else "/")
+        v["kroger_state"] = None
+        if params.get("error") or not params.get("code"):
+            save_visitor(v)
+            return self.go_to("/list?cart=declined")
+        tok = kroger_cart.exchange_code(params["code"][0], pending["redirect"])
+        v.update(kroger_access=tok["access"], kroger_refresh=tok["refresh"],
+                 kroger_expires=tok["expires"])
+        save_visitor(v)
+        if v["result"]:
+            self.add_list_to_cart(tok["access"])
+        else:
+            self.go_to("/")
 
     def feedback(self, form: dict) -> None:
         message = (form.get("message") or [""])[0].strip()[:2000]

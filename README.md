@@ -14,8 +14,9 @@ Weekly meal plans built from what's on sale at your Kroger.
 - [ ] Dietary preferences / household settings
 - [x] Basic UI: `planner_app.py` - pick dinners in your browser, get the list + savings
 - [x] Ready to share: passcodes, per-person lists, weekly auto-refresh, feedback box
-- [ ] Host it online
-- [ ] Add to Kroger cart
+- [x] Host it online (Railway)
+- [x] Add the list's sale items to your own Kroger cart
+- [ ] Add the non-sale items to the cart too
 
 ## Setup (Windows)
 
@@ -68,6 +69,7 @@ hosting service's settings:
 | `PLANNER_DAILY_BUILDS` | Lists one person can build per day (default 15; you're unlimited) |
 | `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (automatic on Railway) |
 | `HOST=0.0.0.0` | Needed on a hosting service (automatic on Railway) |
+| `KROGER_REDIRECT_URI` | Turns on **Add to my Kroger cart**: this site's address + `/kroger/callback`, also registered on your app at developer.kroger.com |
 | `MEAL_PLANNER_DB` | Where the database lives (on Railway: the attached volume, automatically) |
 
 Without passcodes the page is open to anyone who can reach it - fine at home, not for

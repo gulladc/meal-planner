@@ -496,7 +496,8 @@ def sale_info(sale, units=1) -> dict:
         units = 1.0
     if units <= 0:
         units = 1.0
-    return {"product": sale["description"], "price": sale["promo_price"],
+    return {"product": sale["description"], "upc": sale["product_id"],
+            "price": sale["promo_price"],
             "was": sale["regular_price"], "sold_by": sale["sold_by"],
             "size": sale["size"], "unit_price": unit_price(sale),
             "expires": sale["promo_expires"], "units": units,

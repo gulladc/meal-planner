@@ -35,10 +35,16 @@ notes live in the Google Doc "On sale recipes app".
   "Refresh everyone's options" (POST /refresh) still replaces the shared set.
 - Each option carries `saves` (its own sale savings at 4 servings, one small Claude list
   per dinner, computed when options are found; `fill_missing_savings` backfills).
+- `kroger_cart.py` - "Add to my Kroger cart" on the list page (POST /cart): each visitor
+  signs in at Kroger once (OAuth code flow, scope cart.basic:write, state checked at
+  /kroger/callback); tokens live on the visitor row and refresh themselves. Only the
+  list's sale items go in (upc = sale product_id, quantity = ceil(units), DELIVERY).
+  The Cart API can only add, so `cart_added` shows "Added on ..." + an add-again confirm.
+  Hidden until KROGER_REDIRECT_URI is set (it must be registered in Kroger's portal).
 - `weekly_update.py` - same weekly refresh, run by hand or a scheduler.
 - `Procfile` / `requirements.txt` - for hosting services; requirements is intentionally empty.
 - `.env` - KROGER_CLIENT_ID / SECRET / LOCATION_ID / DELIVERY_LOCATION_ID, PLANNER_*, SPOONACULAR_API_KEY,
-  ANTHROPIC_API_KEY, ANTHROPIC_MODEL. Never print or commit these.
+  ANTHROPIC_API_KEY, ANTHROPIC_MODEL, KROGER_REDIRECT_URI. Never print or commit these.
 
 ## Conventions
 - Standard library only (no pip installs) - the user isn't an engineer; keep setup trivial.
@@ -74,7 +80,7 @@ Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon)
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
-- Host it (Railway or similar: volume for MEAL_PLANNER_DB, HOST=0.0.0.0, AUTO_UPDATE=1)
-- Add to Kroger cart (Cart API, per-user OAuth - needs a fixed public URL)
+- Cart: add the non-sale items too (search Kroger per item, cheapest basic match,
+  per-line opt-out, pantry items off by default)
 - Dietary preferences and household size settings
 - Side dishes for protein-only dinners (user deferred)
