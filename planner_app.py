@@ -342,6 +342,8 @@ ICON_CLOCK = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1
               '<path d="M12 7v5l3 2"/></svg>')
 ICON_REFRESH = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3.9L4 8'
                 'M4 3.5V8h4.5M4 13a8 8 0 0 0 14.9 3.9L20 16m0 4.5V16h-4.5"/></svg>')
+ICON_FILTER = ('<svg class="ficon" viewBox="0 0 24 24" aria-hidden="true">'
+               '<path d="M4 6h16M7 12h10M10 18h4"/></svg>')
 ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
 LOGO = ('<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/>'
         '<path d="M11 8v7a2 2 0 0 0 2 2v7M11 8v5M13 8v5M15 8v7a2 2 0 0 1-2 2M20 24V8c2 1 3 3.5 3 7h-3"/>'
@@ -439,8 +441,28 @@ h3 { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: u
 .saves { position: absolute; top: 12px; left: 12px; background: var(--card); color: var(--sale);
          font-weight: 700; font-size: .85rem; padding: 4px 11px; border-radius: 999px;
          box-shadow: 0 1px 6px rgba(0,0,0,.25); }
-.filters { display: grid; gap: 10px; background: var(--card); border: 1px solid var(--line);
-           border-radius: 16px; padding: 14px 18px; margin: 0 0 14px; box-shadow: var(--shadow); }
+.filters { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+           margin: 0 0 14px; box-shadow: var(--shadow); }
+.filters summary { display: flex; align-items: center; gap: 12px; padding: 14px 18px;
+                   cursor: pointer; list-style: none; user-select: none; }
+.filters summary::-webkit-details-marker { display: none; }
+.filters summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px;
+                                 border-radius: 16px; }
+.ficon { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--accent);
+         stroke-width: 2.4; stroke-linecap: round; }
+.fhead { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.fsum { color: var(--muted); font-size: .88rem; }
+.fsum.on { color: var(--accent); font-weight: 600; }
+.fopen { flex: none; display: flex; align-items: center; gap: 6px; color: var(--accent);
+         font-weight: 600; font-size: .9rem; padding: 6px 12px; border-radius: 999px;
+         border: 1px solid var(--line); }
+.fopen::after { content: ""; width: 7px; height: 7px; border: solid currentColor;
+                border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
+                transition: transform .15s; }
+.filters[open] .fopen::after { transform: translateY(1px) rotate(-135deg); }
+.filters summary:hover .fopen { border-color: var(--accent); }
+.fbody { display: grid; gap: 10px; padding: 4px 18px 16px; border-top: 1px solid var(--line);
+         padding-top: 14px; }
 .frow { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
 .flabel { flex: 0 0 104px; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -738,14 +760,18 @@ def filter_bar(v: dict, opts: list) -> str:
                          x == prefs.get("max_time", 0)) for x in TIME_STEPS)
     prot = "".join(chip("checkbox", "protein", g, g, g in prefs.get("proteins", []))
                    for g in GROUP_ORDER if g in groups)
-    return f"""<div class="filters noprint">
+    # Folded up to start; the summary line says what's on (filled in by FILTER_JS)
+    return f"""<details class="filters noprint"><summary>{ICON_FILTER}
+  <span class="fhead"><b>Filter dinners</b><span class="fsum" id="fsum">By savings, protein,
+  cooking time or foods to avoid</span></span><span class="fopen">Show</span></summary>
+<div class="fbody">
   <div class="frow"><span class="flabel">Save at least</span><div class="chips">{save}</div></div>
   <div class="frow"><span class="flabel">Protein</span><div class="chips">{prot}</div></div>
   <div class="frow"><span class="flabel">Ready in</span><div class="chips">{time_}</div></div>
   <div class="frow"><span class="flabel">Avoid</span><input class="avoid" name="avoid"
     form="build" maxlength="120" value="{esc(prefs.get("avoid", ""))}"
     placeholder="e.g. mushrooms, dairy, pork" aria-label="Foods to avoid"></div>
-</div>"""
+</div></details>"""
 
 
 def card_data(rec: dict) -> str:
@@ -873,8 +899,23 @@ function applyFilters() {
       changed();
     };
   } else if (!shown.dataset.note) shown.textContent = '';
+  // The folded-up header says what's on, so filters are never on without anyone seeing
+  const sum = q('#fsum'), parts = [];
+  if (f.min) parts.push('Save $' + f.min + '+');
+  if (f.prot.length) parts.push(f.prot.join(', '));
+  if (f.time) parts.push(f.time + ' min or less');
+  const avoid = q('input[name=avoid]') ? q('input[name=avoid]').value.trim() : '';
+  if (avoid) parts.push('No ' + avoid);
+  if (sum) {
+    sum.textContent = parts.length ? parts.join(' · ')
+                                   : 'By savings, protein, cooking time or foods to avoid';
+    sum.classList.toggle('on', parts.length > 0);
+  }
   update();
 }
+const fold = q('.filters');
+const foldLabel = () => { q('.fopen').textContent = fold.open ? 'Hide' : 'Show'; };
+if (fold) { fold.addEventListener('toggle', foldLabel); foldLabel(); }
 let saveTimer;
 function changed() {
   applyFilters();

@@ -33,7 +33,7 @@ notes live in the Google Doc "On sale recipes app".
   visitor (`options`, `options_week` = sales version) and resets with the next sales week.
   Limited by PLANNER_DAILY_SEARCHES (default 3, admin unlimited). The admin footer link
   "Refresh everyone's options" (POST /refresh) still replaces the shared set.
-- Filters (options page): Save at least / Protein / Ready in / Avoid, applied in the page
+- Filters (options page, a <details> folded up by default; its header lists what's on): Save at least / Protein / Ready in / Avoid, applied in the page
   (FILTER_JS, same rules as make_plan.fits) and saved per visitor (`prefs`, POST /prefs).
   They steer "Find more like this": main_order(sales, prefs) keeps only those proteins and
   dinner savings, the prompt gets the time limit and foods to avoid, and fits() rejects
