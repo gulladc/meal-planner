@@ -16,7 +16,7 @@ Weekly meal plans built from what's on sale at your Kroger.
 - [x] Ready to share: passcodes, per-person lists, weekly auto-refresh, feedback box
 - [x] Host it online (Railway)
 - [x] Add the list's sale items to your own Kroger cart
-- [ ] Add the non-sale items to the cart too
+- [x] Add the non-sale items to the cart too (matched Kroger products)
 
 ## Setup (Windows)
 

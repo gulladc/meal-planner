@@ -482,10 +482,13 @@ plain number: pounds for PER LB items, number of packages for PER PACKAGE items 
 - "aisle": a short store section such as Produce, Meat & Seafood, Dairy, Pasta & Rice, \
 Canned Goods, Spices, Condiments, Frozen, Bakery.
 - "recipes": the recipe numbers that use it.
+- "search": for items NOT on sale, a short kroger.com search term (1-3 words) that finds \
+the plain product, e.g. "fresh broccoli", "extra virgin olive oil", "green onions", \
+"dried oregano". null for sale items.
 
 Reply with ONLY a JSON array of objects \
 {{"item": ..., "buy": ..., "aisle": ..., "pantry": true|false, "sale": <id or null>, \
-"sale_units": <number or null>, "recipes": [..]}}, no other text."""
+"sale_units": <number or null>, "recipes": [..], "search": <text or null>}}, no other text."""
 
 
 def sale_info(sale, units=1) -> dict:
@@ -562,6 +565,7 @@ def build_shopping_list_claude(recipes: list, sales: list, servings: int):
             "recipes": [titles[n - 1] for n in row.get("recipes", [])
                         if isinstance(n, int) and 1 <= n <= len(titles)],
             "sale": sale_info(sale, row.get("sale_units")) if sale else None,
+            "search": str(row.get("search") or "").strip()[:60] or None,
         })
     if not out:
         print("  ! Claude's shopping list came back empty; using simple merge instead.")

@@ -37,8 +37,11 @@ notes live in the Google Doc "On sale recipes app".
   per dinner, computed when options are found; `fill_missing_savings` backfills).
 - `kroger_cart.py` - "Add to my Kroger cart" on the list page (POST /cart): each visitor
   signs in at Kroger once (OAuth code flow, scope cart.basic:write, state checked at
-  /kroger/callback); tokens live on the visitor row and refresh themselves. Only the
-  sale items whose "Add to cart" toggle is on go in (form field `add` = position in the
+  /kroger/callback); tokens live on the visitor row and refresh themselves. Non-sale
+  items: when a list is built, `match_products` searches Kroger with the "search" term
+  Claude wrote for each line, drops what the delivery hub can't bring, and one Claude
+  call picks a plain product (or null) -> `match` on the line; pantry toggles start off.
+  Only the lines whose "Add to cart" toggle is on go in (form field `add` = position in the
   shopping list, carried through sign-in in kroger_state; upc = sale product_id,
   quantity = ceil(units), DELIVERY). The round "got it" ticks are a separate checklist.
   The Cart API can only add, so `cart_added` shows "Added on ..." + an add-again confirm.
@@ -82,7 +85,5 @@ Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon)
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
-- Cart: add the non-sale items too (search Kroger per item, cheapest basic match,
-  per-line opt-out, pantry items off by default)
 - Dietary preferences and household size settings
 - Side dishes for protein-only dinners (user deferred)

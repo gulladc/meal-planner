@@ -1,5 +1,10 @@
 """
-Add a shopping list's sale items to a visitor's own kroger.com cart (Kroger Cart API).
+Add a shopping list's items to a visitor's own kroger.com cart (Kroger Cart API).
+
+Sale items already are Kroger products. For everything else, match_products() searches
+Kroger for each item (using the search term Claude wrote with the list), drops what the
+delivery hub can't bring, and has Claude pick the plain, sensibly sized product - or
+none, when nothing fits. The visitor sees each pick on the list before adding it.
 
 Each visitor signs in on Kroger's own page once and approves "add to your cart"; Kroger
 sends them back to /kroger/callback with a code we trade for tokens. We never see their
@@ -20,8 +25,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-from fetch_sales import KROGER_TOKEN_URL, require_env
+from fetch_sales import (KROGER_TOKEN_URL, call_claude, deliverable_ids, kroger_search,
+                         kroger_token, parse_json_array, require_env)
 
 AUTHORIZE_URL = "https://api.kroger.com/v1/connect/oauth2/authorize"
 CART_URL = "https://api.kroger.com/v1/cart/add"
@@ -79,13 +86,107 @@ def refresh(refresh_token: str) -> dict:
     return tok
 
 
+MATCH_PROMPT = """For each grocery-list item below, pick the Kroger product to buy from \
+that item's candidates (kroger.com search results).
+
+Rules:
+- The product must BE that ingredient in its plain form: fresh broccoli for "broccoli \
+head", not soup or a frozen meal; a jar of dried oregano, not a seasoning blend; plain \
+olive oil, not a spray or infused oil.
+- Prefer the store brand (Kroger) or the cheapest plain option. Skip organic, premium \
+and specialty versions unless the item asks for them or nothing else fits.
+- Size: enough for the amount needed, without buying more than about twice that. For \
+spices, oils and condiments a standard small package is fine.
+- "quantity": how many of that product to buy (a whole number, usually 1).
+- "pick": null if no candidate really is that item.
+
+ITEMS:
+{items}
+
+Reply with ONLY a JSON array of objects {{"item": "I1", "pick": "c2" or null, \
+"quantity": 1}}, one per item, no other text."""
+
+CANDIDATES = 8   # per item, after dropping what can't be delivered
+
+
+def _price(product: dict):
+    """(item, price now) for a product's first priced item, or (None, None)."""
+    for it in product.get("items") or []:
+        price = it.get("price") or {}
+        regular, promo = price.get("regular") or 0, price.get("promo") or 0
+        if regular:
+            return it, (promo if 0 < promo < regular else regular)
+    return None, None
+
+
+def match_products(shopping: list) -> None:
+    """Give each non-sale item a "match": {upc, product, size, price, quantity}, or None
+    when no Kroger product fits. Changes the list in place."""
+    todo = [s for s in shopping if not s.get("sale")]
+    if not todo:
+        return
+    token = kroger_token(require_env("KROGER_CLIENT_ID"), require_env("KROGER_CLIENT_SECRET"))
+    location = require_env("KROGER_LOCATION_ID")
+
+    def search(s):
+        try:
+            return kroger_search(token, s.get("search") or s["name"], location, 15)
+        except RuntimeError as e:
+            print(f"  ! Kroger search failed for {s['name']}: {e}")
+            return []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        found = list(pool.map(search, todo))
+
+    delivery = os.environ.get("KROGER_DELIVERY_LOCATION_ID")
+    ok = None
+    if delivery:
+        ids = list(dict.fromkeys(p["productId"] for ps in found for p in ps))
+        ok = deliverable_ids(token, ids, delivery)
+    lines, options = [], []
+    for n, (s, products) in enumerate(zip(todo, found), 1):
+        cands = []
+        for p in products:
+            item, price = _price(p)
+            if item and (ok is None or p["productId"] in ok):
+                cands.append({"upc": p["productId"], "product": p.get("description", ""),
+                              "size": item.get("size", ""), "price": price,
+                              "sold_by": item.get("soldBy", "")})
+        cands = cands[:CANDIDATES]
+        options.append(cands)
+        lines.append(f"I{n}: {s['name']} - need: {s['quantity'] or 'some'}")
+        lines += [f"  c{i}: {c['product']} | {c['size']} | ${c['price']:.2f}"
+                  f"{' per lb' if c['sold_by'] == 'WEIGHT' else ''}"
+                  for i, c in enumerate(cands, 1)] or ["  (no candidates)"]
+
+    rows = parse_json_array(call_claude(MATCH_PROMPT.format(items="\n".join(lines)))) or []
+    picks = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            n = int(str(row.get("item", "")).lstrip("Ii"))
+            c = int(str(row.get("pick") or "").lstrip("Cc"))
+            qty = max(1, min(12, int(row.get("quantity") or 1)))
+        except ValueError:
+            continue
+        if 1 <= n <= len(todo) and 1 <= c <= len(options[n - 1]):
+            picks[n] = dict(options[n - 1][c - 1], quantity=qty)
+    for n, s in enumerate(todo, 1):
+        s["match"] = picks.get(n)
+    print(f"  Matched {len(picks)} of {len(todo)} other items to Kroger products.")
+
+
 def cart_items(shopping: list, sales: list) -> list:
-    """[{upc, quantity, name}] for the sale items on a shopping list."""
+    """[{upc, quantity, name}] for the chosen shopping-list lines: sale items, and other
+    items that were matched to a Kroger product."""
     by_name = {s["description"]: s["product_id"] for s in sales}
     out = []
     for s in shopping:
         sale = s.get("sale")
         if not sale:
+            if s.get("match"):
+                out.append({"upc": s["match"]["upc"], "quantity": s["match"]["quantity"],
+                            "name": s["match"]["product"]})
             continue
         # Lists built before the cart feature don't carry the product id - look it up
         upc = sale.get("upc") or by_name.get(sale["product"])

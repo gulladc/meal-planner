@@ -704,7 +704,7 @@ def options_page(v: dict, thanks: bool) -> bytes:
 want and we'll make one shopping list for all of them. Savings shown are for
 {ESTIMATE_SERVINGS} servings of each dinner.</p>
 {toolbar(v, len(opts))}{grid}{last}{footer(v, "options", thanks)}
-<form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes about 30 seconds.">
+<form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes under a minute.">
 <div class="bar"><div class="inner">
   <span id="count"></span><span class="spacer"></span>
   <span class="stepper">Servings
@@ -744,11 +744,11 @@ CART_NOTES = {
 
 
 def cart_panel(v: dict, items: int, note: str) -> str:
-    """The "add to my Kroger cart" box on the list page. Which sale items go in is chosen
-    with the "Add to cart" toggle on each one (all on to start)."""
+    """The "add to my Kroger cart" box on the list page. Which items go in is chosen with
+    the "Add to cart" toggle on each one (on to start, except pantry items)."""
     if not items or not kroger_cart.enabled():
         return ""
-    things = f"{items} sale {'item' if items == 1 else 'items'}"
+    things = f"{items} {'item' if items == 1 else 'items'}"
     err = f'<p class="error">{esc(CART_NOTES[note])}</p>' if note in CART_NOTES else ""
     added = v.get("cart_added")
     if added:
@@ -764,9 +764,9 @@ def cart_panel(v: dict, items: int, note: str) -> str:
                     f'<ul>{names}</ul></div>')
         button = '<button type="submit" id="cart-go" data-again>Add them again</button>'
     else:
-        say = (f'<b>Send the {things} to your Kroger cart</b>Untick any you already have. The '
-               f'first time, Kroger asks you to sign in and allow it. Nothing is bought - you '
-               f'check out on kroger.com.')
+        say = (f'<b>Send your list to your Kroger cart</b>Use the Add to cart switches to '
+               f'choose - pantry items start off. The first time, Kroger asks you to sign in '
+               f'and allow it. Nothing is bought - you check out on kroger.com.')
         button = (f'<button class="cta" type="submit" id="cart-go">'
                   f'Add {things} to my Kroger cart</button>')
     return (f'<div class="cart noprint">{err}<div class="say">{say}</div>'
@@ -774,9 +774,9 @@ def cart_panel(v: dict, items: int, note: str) -> str:
             f'data-busy="Adding items to your Kroger cart...">{button}</form></div>')
 
 
-def add_toggle(index: int) -> str:
+def add_toggle(index: int, on: bool = True) -> str:
     return (f'<label class="addcart noprint"><input type="checkbox" name="add" value="{index}" '
-            f'form="cartform" checked>Add to cart</label>')
+            f'form="cartform"{" checked" if on else ""}>Add to cart</label>')
 
 
 CART_JS = """
@@ -786,7 +786,7 @@ function cartCount() {
   go.disabled = !n;
   go.textContent = 'again' in go.dataset
     ? 'Add ' + (n < all ? n + ' of ' + all : 'them') + ' again'
-    : 'Add ' + (n < all ? n + ' of ' + all : all) + ' sale ' +
+    : 'Add ' + (n < all ? n + ' of ' + all : all) + ' ' +
       (all === 1 ? 'item' : 'items') + ' to my Kroger cart';
 }
 if (go) { adds.forEach(b => b.addEventListener('change', cartCount)); cartCount(); }
@@ -828,16 +828,31 @@ def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
                     f'{ends}</span>')
             lis.append(item(s, deal, pill, add_toggle(i) if cart_on else ""))
         parts.append(f'<h3>On sale this week</h3><ul class="list">{"".join(lis)}</ul>')
+    def other(i, s):
+        """A non-sale line, with the Kroger product picked for it (if the list has picks)."""
+        if not cart_on or "match" not in s:
+            return item(s)
+        m = s["match"]
+        if not m:
+            return item(s, '<span class="deal">No good match at Kroger - add it yourself</span>')
+        per_lb = "/lb" if m.get("sold_by") == "WEIGHT" else ""
+        times = f'{m["quantity"]} × ' if m["quantity"] > 1 else ""
+        deal = (f'<span class="deal">{times}{esc(m["product"])} · {esc(m["size"])} · '
+                f'${m["price"]:.2f}{per_lb}</span>')
+        return item(s, deal, "", add_toggle(i, on=not s.get("pantry")))
+
     aisles = {}
-    for s in shopping:
+    for i, s in enumerate(shopping):
         if not s["sale"] and not s.get("pantry"):
-            aisles.setdefault(s["aisle"], []).append(s)
+            aisles.setdefault(s["aisle"], []).append((i, s))
     for aisle, items in aisles.items():
-        parts.append(f'<h3>{esc(aisle)}</h3><ul class="list">{"".join(item(s) for s in items)}</ul>')
-    pantry = [s for s in shopping if s.get("pantry")]
+        parts.append(f'<h3>{esc(aisle)}</h3><ul class="list">'
+                     f'{"".join(other(i, s) for i, s in items)}</ul>')
+    pantry = [(i, s) for i, s in enumerate(shopping) if s.get("pantry")]
     if pantry:
         parts.append(f'<h3>Check your pantry first</h3><ul class="list">'
-                     f'{"".join(item(s) for s in pantry)}</ul>')
+                     f'{"".join(other(i, s) for i, s in pantry)}</ul>')
+    addable = len(on_sale) + sum(1 for s in shopping if not s["sale"] and s.get("match"))
 
     banner = (f'<div class="save"><div class="amount">${saved:.2f}</div><div>'
               f'<div class="label">saved with this week\'s sales</div>'
@@ -846,7 +861,7 @@ def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
     n = len(plan)
     body = f"""<h1>Your shopping list</h1>
 <p class="sub">{n} {"dinner" if n == 1 else "dinners"}, {esc(servings)} servings each · {len(shopping)} items</p>
-{banner}{cart_panel(v, len(on_sale), cart_note)}
+{banner}{cart_panel(v, addable, cart_note)}
 <div class="actions"><a class="btn" href="/">← Change dinners</a>
 <button type="button" onclick="window.print()">Print</button></div>
 <h2>Dinners</h2><div class="chosen">{rows}</div>
@@ -1020,6 +1035,11 @@ class Handler(BaseHTTPRequestHandler):
         plan = [options[x] for x in picked]
         print(f"Building a list for: {', '.join(r['title'] for r in plan)}")
         shopping = make_shopping_list(plan, this_week()["sales"], servings)
+        if kroger_cart.enabled():
+            try:  # a Kroger product for each non-sale item, for the cart button
+                kroger_cart.match_products(shopping)
+            except Exception as e:  # the list still works without them
+                print(f"  ! Couldn't match items to Kroger products: {e}")
         save_plan(plan, shopping, v["sid"][:8])
         if v["role"] == "admin":
             write_markdown(plan, shopping, servings, HERE / "meal_plan.md")
