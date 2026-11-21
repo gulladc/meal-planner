@@ -384,6 +384,8 @@ STYLE = """
   color-scheme: light;   /* always light, even on phones set to dark mode */
 }
 .top .right { display: flex; align-items: center; gap: 10px; }
+.signout { margin: 0; }
+.signout button { font-size: .85rem; padding: 6px 14px; color: var(--muted); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--body);
        -webkit-font-smoothing: antialiased; }
@@ -629,9 +631,15 @@ def week_label() -> str:
     return f"Sales week of {d:%b} {d.day}"
 
 
+# Signing out keeps this browser's lists, filters and Kroger sign-in; the next passcode
+# (family or admin) picks them back up - handy for switching between the two
+SIGN_OUT = ('<form class="signout" method="post" action="/logout">'
+            '<button type="submit">Sign out</button></form>')
+
+
 def header() -> str:
     return (f'<header class="top"><div class="brand">{LOGO}Dinner planner</div>'
-            f'<div class="right"><div class="week">{esc(week_label())}</div></div>'
+            f'<div class="right"><div class="week">{esc(week_label())}</div>{SIGN_OUT if passcodes() else ""}</div>'
             f'</header>')
 
 
@@ -650,7 +658,7 @@ def page(title: str, body: str, script: str = "", bare: bool = False) -> bytes:
 def footer(v: dict, page_name: str, thanks: bool) -> str:
     admin = ""
     if v["role"] == "admin":
-        admin = ('<div class="admin"><form method="post" action="/refresh" data-busy="Searching '
+        admin = ('<div class="admin"><span>Signed in as admin</span><form method="post" action="/refresh" data-busy="Searching '
                  'recipe sites for new options for everyone. This takes a minute or two.">'
                  '<button type="submit">Refresh everyone&#39;s options</button></form>'
                  '<a href="/feedback">Read feedback</a></div>')
@@ -1133,6 +1141,11 @@ class Handler(BaseHTTPRequestHandler):
         v = self.identify()
         if self.path == "/login":
             return self.login(form)
+        if self.path == "/logout":
+            if passcodes():  # with no passcodes there's nothing to sign back in with
+                v["role"] = None
+                save_visitor(v)
+            return self.go_to("/")
         if not v["role"]:
             return self.send_page(login_page(), 403)
         if self.path == "/build":
@@ -1174,6 +1187,10 @@ class Handler(BaseHTTPRequestHandler):
                 # Fresh visitor id on sign-in, so an id handed out before sign-in is useless
                 v = dict(self.visitor, sid=secrets.token_urlsafe(24), role=role)
                 save_visitor(v)
+                con = connect()  # the signed-out id is done with
+                with con:
+                    con.execute("DELETE FROM visitors WHERE sid = ?", (self.visitor["sid"],))
+                con.close()
                 self.visitor, self.new_cookie = v, True
                 return self.go_to("/")
         with login_lock:

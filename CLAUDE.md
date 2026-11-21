@@ -26,7 +26,8 @@ notes live in the Google Doc "On sale recipes app".
   week's keep showing until new ones exist. Visitors get a random cookie id -> `visitors`
   table (role guest/admin, picks, servings, last list, daily build count). Passcodes:
   PLANNER_PASSCODE (guest) / PLANNER_ADMIN_PASSCODE (admin: search + read `feedback`);
-  none set = everyone admin (local use). PLANNER_AUTO_UPDATE=1 runs a background loop:
+  none set = everyone admin (local use). "Sign out" (POST /logout, in the header) just clears
+  the role; the next passcode keeps the visitor's lists/filters/Kroger sign-in (admin <-> family). PLANNER_AUTO_UPDATE=1 runs a background loop:
   after Wednesday 10:00 UTC, fetch_sales.main([]) then a new search.
 - Per-visitor options: "Find new options" (POST /more) keeps the ticked dinners and
   searches only for the rest (`find_dinners(avoid=shown)`); the result is stored on the
