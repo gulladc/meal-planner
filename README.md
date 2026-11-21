@@ -11,7 +11,8 @@ Weekly meal plans built from what's on sale at your Kroger.
 - [x] Claude normalization: specific name (shopping list) + base name (recipe search) + role (main/side/staple)
 - [x] **Stages 4-6:** `make_plan.py` picks dinners (web recipes via Claude, Spoonacular fallback), builds the shopping list -> `meal_plan.md`
 - [x] Compare sale prices per unit (unit price shown on the list; best value per oz/lb, max ~2x the amount needed)
-- [ ] Dietary preferences / household settings
+- [x] Dinner filters: savings, protein, time, foods to avoid (remembered per person)
+- [ ] Household settings (default servings, favorite sites)
 - [x] Basic UI: `planner_app.py` - pick dinners in your browser, get the list + savings
 - [x] Ready to share: passcodes, per-person lists, weekly auto-refresh, feedback box
 - [x] Host it online (Railway)

@@ -354,21 +354,33 @@ def uses_raw_main(recipe: dict, main: str) -> bool:
         PRECOOKED.search(x.lower().replace("uncooked", "")) for x in hits)
 
 
-def pick_dinners_web(sales: list, n: int, per_main: int = 1, avoid=()) -> list:
+def pick_dinners_web(sales: list, n: int, per_main: int = 1, avoid=(), prefs=None) -> list:
     """Claude picks the dinners and finds recipe pages; we keep the first URL per
     dinner whose recipe card loads and really uses the raw main. Mains that end up
     with no usable page get one more search round. per_main: dinners allowed per main
     (2 when offering extra options to choose from). avoid: recipes already shown, so
-    the new ones are different dishes."""
+    the new ones are different dishes. prefs: a visitor's filters (proteins, savings,
+    time, foods to avoid)."""
     avoid_text = (" These dinners are already on offer, so pick clearly different dishes: "
                   + "; ".join(r["title"] for r in avoid) + "." if avoid else "")
+    if prefs and prefs.get("max_time"):
+        avoid_text += (f" Only dinners that are ready in about {prefs['max_time']} minutes "
+                       f"or less, start to finish.")
+    if prefs and prefs.get("avoid"):
+        avoid_text += (f" This household doesn't eat: {prefs['avoid']} - no recipes that "
+                       f"use any of those.")
+    all_mains = main_order(sales, prefs)
+    if not all_mains:
+        return []
+    # Few mains fit the filters: allow more dinners per main so there are enough
+    per_main = max(per_main, min(4, math.ceil(n / len(all_mains))))
     def bases(role):
         return ", ".join(sorted({s["base_ingredient"] for s in sales if s["role"] == role}))
 
     def uses(main):
         return sum(1 for p in picks if p["main"] == main)
     blocked = load_blocked_sites()
-    print(f"Mains on sale: {', '.join(main_order(sales))}")
+    print(f"Mains on sale: {', '.join(all_mains)}")
     pick_rule = (
         "each built around a DIFFERENT main from the list (go in list order; skip a main "
         "only if you can't find a good recipe)" if per_main == 1 else
@@ -378,7 +390,7 @@ def pick_dinners_web(sales: list, n: int, per_main: int = 1, avoid=()) -> list:
 
     picks = []
     for round_ in range(2):
-        mains = [m for m in main_order(sales) if uses(m) < per_main]
+        mains = [m for m in all_mains if uses(m) < per_main]
         wanted = n - len(picks)
         if wanted <= 0 or not mains:
             break
@@ -417,6 +429,8 @@ def pick_dinners_web(sales: list, n: int, per_main: int = 1, avoid=()) -> list:
                 recipe, problem = read_recipe_page(url)
                 if recipe and not uses_raw_main(recipe, main):
                     recipe, problem = None, f"doesn't use raw {main}"
+                if recipe and fits(recipe, prefs):
+                    recipe, problem = None, fits(recipe, prefs)
                 if recipe:
                     recipe["title"] = recipe["title"] or row.get("dish") or main
                     lines = [i["original"] for i in recipe["extendedIngredients"]]
@@ -678,20 +692,117 @@ def save_plan(plan: list, shopping: list, user_id: str = "local") -> None:
 
 # ---------------------------------------------------------------- main
 
-def main_order(sales: list) -> list:
-    """On-sale mains, best deals first."""
+MIN_DINNER_SAVINGS = 1.00   # skip mains that save less than this on one dinner
+DINNER_OZ = 24              # about 1.5 lb of protein feeds 4
+
+
+def dinner_savings(sale) -> float:
+    """Roughly what this sale saves on one 4-serving dinner: 1.5 lb of a per-lb item, or
+    the packages needed for 1.5 lb (a bag over twice that isn't bought for one dinner)."""
+    off = sale["regular_price"] - sale["promo_price"]
+    if sale["sold_by"] == "WEIGHT":
+        return off * DINNER_OZ / 16
+    size = package_size(sale["size"])
+    if not size or size[1] != "oz":
+        return off
+    if size[0] > 2 * DINNER_OZ:
+        return 0.0
+    return off * math.ceil(DINNER_OZ / size[0])
+
+
+PROTEIN_GROUPS = (   # first match wins: "chicken sausage" is chicken
+    ("Chicken", ("chicken",)),
+    ("Turkey", ("turkey",)),
+    ("Seafood", ("salmon", "tilapia", "shrimp", "cod", "fish", "tuna", "scallop", "crab",
+                 "catfish", "swai", "mahi", "trout", "halibut", "pollock", "flounder",
+                 "haddock", "lobster", "mussel", "clam")),
+    ("Pork", ("pork", "bacon", "ham", "sausage", "chorizo", "bratwurst")),
+    ("Beef", ("beef", "steak", "chuck", "sirloin", "brisket", "ribeye", "veal")),
+)
+
+
+def protein_group(main: str) -> str:
+    words = set(re.findall(r"[a-z]+", main.lower()))
+    for group, keys in PROTEIN_GROUPS:
+        if words & set(keys):
+            return group
+    return "Other"
+
+
+# "Avoid" words that stand for a whole family of ingredients
+AVOID_GROUPS = {
+    "dairy": ["milk", "cheese", "butter", "cream", "yogurt", "parmesan", "mozzarella",
+              "cheddar", "ricotta", "feta", "buttermilk", "half-and-half"],
+    "pork": ["pork", "bacon", "ham", "sausage", "prosciutto", "pancetta", "chorizo"],
+    "nuts": ["almond", "peanut", "walnut", "pecan", "cashew", "pistachio", "hazelnut",
+             "pine nut"],
+    "shellfish": ["shrimp", "crab", "lobster", "scallop", "clam", "mussel", "oyster"],
+    "seafood": ["fish", "salmon", "tilapia", "cod", "tuna", "shrimp", "crab", "lobster",
+                "scallop", "clam", "mussel", "oyster", "anchovy", "anchovies"],
+    "eggs": ["egg"],
+    "spicy": ["jalapeno", "jalapeño", "chipotle", "cayenne", "habanero", "sriracha",
+              "chili flakes", "red pepper flakes", "hot sauce"],
+}
+
+
+def avoid_words(text: str) -> list:
+    """"mushrooms, dairy" -> every word to look for in a recipe's ingredients."""
+    out = []
+    for term in re.split(r"[,;\n]+", (text or "").lower()):
+        term = term.strip()
+        if not term:
+            continue
+        key = term.rstrip("s") if term.rstrip("s") in AVOID_GROUPS else term
+        for w in AVOID_GROUPS.get(key, [term]):
+            w = w[:-1] if w.endswith("s") and len(w) > 3 and w not in AVOID_GROUPS else w
+            out.append(w)
+    return list(dict.fromkeys(out))
+
+
+def avoid_hit(lines: list, words: list):
+    """The first avoided word found in these ingredient lines, or None."""
+    text = " ".join(lines).lower()
+    for w in words:
+        if re.search(rf"\b{re.escape(w)}(e?s)?\b", text):
+            return w
+    return None
+
+
+def fits(recipe: dict, prefs: dict) -> str:
+    """Why a found recipe doesn't suit these preferences ("" = it does)."""
+    if not prefs:
+        return ""
+    limit = prefs.get("max_time") or 0
+    minutes = recipe.get("readyInMinutes") or 0
+    if limit and minutes and minutes > limit * 1.25:
+        return f"takes {minutes} min"
+    lines = [i.get("original") or i.get("name") or "" for i in recipe.get("extendedIngredients", [])]
+    hit = avoid_hit(lines + [recipe.get("title") or ""], avoid_words(prefs.get("avoid", "")))
+    return f"has {hit}" if hit else ""
+
+
+def main_order(sales: list, prefs=None) -> list:
+    """On-sale mains worth building a dinner around, biggest dinner savings first.
+    prefs: a visitor's filters - only their proteins, and at least their savings."""
     mains = {}
     for s in sales:
         if s["role"] == "main":
             mains.setdefault(s["base_ingredient"], []).append(s)
     if not mains:
         sys.exit("No main proteins on sale this week - nothing to build dinners around.")
-    return sorted(mains, key=lambda m: max(discount(x) for x in mains[m]), reverse=True)
+    best = {m: max(dinner_savings(x) for x in items) for m, items in mains.items()}
+    floor = max(MIN_DINNER_SAVINGS, float((prefs or {}).get("min_save") or 0))
+    groups = set((prefs or {}).get("proteins") or [])
+    keep = [m for m in best if best[m] >= floor and (not groups or protein_group(m) in groups)]
+    if not keep and not prefs:  # a thin week: better small savings than no dinners
+        keep = list(best)
+    return sorted(keep, key=lambda m: best[m], reverse=True)
 
 
-def pick_dinners(sales: list, n: int, api_key: str, skip=()) -> list:
+def pick_dinners(sales: list, n: int, api_key: str, skip=(), prefs=None) -> list:
     """Spoonacular picks. skip: mains that already have a dinner (prefer the others)."""
-    main_order_ = [m for m in main_order(sales) if m not in skip] or main_order(sales)
+    order = main_order(sales, prefs)
+    main_order_ = [m for m in order if m not in skip] or order
 
     side_bases = sorted({s["base_ingredient"] for s in sales if s["role"] == "side"})[:8]
 
@@ -723,13 +834,17 @@ def pick_dinners(sales: list, n: int, api_key: str, skip=()) -> list:
 
 
 def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1,
-                 avoid=()) -> list:
+                 avoid=(), prefs=None) -> list:
     """Web recipes first (if Claude is set up), Spoonacular for any gap.
-    avoid: recipes already shown - the new ones won't repeat them."""
+    avoid: recipes already shown - the new ones won't repeat them.
+    prefs: a visitor's filters; the search sticks to them."""
+    if prefs and not main_order(sales, prefs):
+        print("No on-sale mains fit these filters.")
+        return []
     plan = []
     if source == "web":
         if os.environ.get("ANTHROPIC_API_KEY"):
-            plan = pick_dinners_web(sales, n, per_main, avoid)
+            plan = pick_dinners_web(sales, n, per_main, avoid, prefs)
         else:
             print("No ANTHROPIC_API_KEY - using Spoonacular for recipes.")
 
@@ -739,7 +854,7 @@ def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1,
         api_key = require_env("SPOONACULAR_API_KEY")
         try:
             picks = pick_dinners(sales, n - len(plan), api_key,
-                                 skip={p["main"] for p in plan})
+                                 skip={p["main"] for p in plan}, prefs=prefs)
             if picks:
                 details = recipe_details([p["id"] for p in picks], api_key)
                 plan += [dict(details.get(p["id"], {}), **p) for p in picks]
@@ -747,7 +862,7 @@ def find_dinners(sales: list, n: int, source: str = "web", per_main: int = 1,
             # Usually the daily points limit; go ahead with the dinners we have
             print(f"  ! Spoonacular unavailable: {e}")
     shown = {str(r["id"]) for r in avoid}
-    return [r for r in plan if str(r["id"]) not in shown]
+    return [r for r in plan if str(r["id"]) not in shown and not fits(r, prefs)]
 
 
 def make_shopping_list(plan: list, sales: list, servings: int) -> list:

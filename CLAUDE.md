@@ -33,6 +33,13 @@ notes live in the Google Doc "On sale recipes app".
   visitor (`options`, `options_week` = sales version) and resets with the next sales week.
   Limited by PLANNER_DAILY_SEARCHES (default 3, admin unlimited). The admin footer link
   "Refresh everyone's options" (POST /refresh) still replaces the shared set.
+- Filters (options page): Save at least / Protein / Ready in / Avoid, applied in the page
+  (FILTER_JS, same rules as make_plan.fits) and saved per visitor (`prefs`, POST /prefs).
+  They steer "Find more like this": main_order(sales, prefs) keeps only those proteins and
+  dinner savings, the prompt gets the time limit and foods to avoid, and fits() rejects
+  pages that break them. No on-sale main fits -> /?note=none without spending a search.
+- main_order: mains ranked by dinner_savings (about 1.5 lb / 4 servings); mains under
+  MIN_DINNER_SAVINGS ($1) are skipped, and the shared set drops dinners saving under $1.
 - Each option carries `saves` (its own sale savings at 4 servings, one small Claude list
   per dinner, computed when options are found; `fill_missing_savings` backfills).
 - `kroger_cart.py` - "Add to my Kroger cart" on the list page (POST /cart): each visitor
@@ -87,5 +94,5 @@ Known rough edges: some dinners are a protein only (garlic shrimp, baked salmon)
 no side dish; dinners change every run since Claude re-searches.
 
 ## Backlog
-- Dietary preferences and household size settings
+- Favorite / hidden recipe sites, "simple" (few ingredients), strict diets (gluten-free)
 - Side dishes for protein-only dinners (user deferred)

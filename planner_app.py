@@ -45,9 +45,10 @@ import kroger_cart
 from fetch_sales import DB_PATH, HERE, load_env, require_env
 from concurrent.futures import ThreadPoolExecutor
 
-from make_plan import (build_shopping_list, build_shopping_list_claude, find_dinners,
-                       load_sales, make_shopping_list, price_str, save_plan, savings,
-                       write_markdown)
+from make_plan import (AVOID_GROUPS, MIN_DINNER_SAVINGS, PROTEIN_GROUPS,
+                       build_shopping_list, build_shopping_list_claude, find_dinners,
+                       load_sales, main_order, make_shopping_list, price_str,
+                       protein_group, save_plan, savings, write_markdown)
 
 PORT = 8765
 ESTIMATE_SERVINGS = 4   # the "Save $X" on each dinner card is for this many servings
@@ -89,7 +90,9 @@ def setup_db() -> None:
                           # Kroger cart: their sign-in tokens and when this list went in
                           ("kroger_access", "TEXT"), ("kroger_refresh", "TEXT"),
                           ("kroger_expires", "REAL"), ("kroger_state", "TEXT"),
-                          ("cart_added", "TEXT")):
+                          ("cart_added", "TEXT"),
+                          # dinner filters: savings, proteins, time, foods to avoid
+                          ("prefs", "TEXT")):
             if col not in cols:
                 con.execute(f"ALTER TABLE visitors ADD COLUMN {col} {kind}")
         con.execute("""CREATE TABLE IF NOT EXISTS feedback (
@@ -131,6 +134,11 @@ def search_options() -> None:
         options = find_dinners(w["sales"], w["count"], per_main=2)
         if options:
             add_savings(options, w["sales"])
+            worth = [r for r in options if (r.get("saves") or 0) >= MIN_DINNER_SAVINGS]
+            if len(worth) < len(options):
+                print(f"  Dropped {len(options) - len(worth)} dinner(s) saving under"
+                      f" ${MIN_DINNER_SAVINGS:.2f}.")
+            options = worth or options
             con = connect()
             with con:
                 con.execute("INSERT INTO dinner_options VALUES (?, ?, ?)",
@@ -242,19 +250,20 @@ def load_visitor(sid: str):
     v["searches"] = v.get("searches") or 0
     for col in ("kroger_state", "cart_added"):
         v[col] = json.loads(v[col]) if v.get(col) else None
+    v["prefs"] = json.loads(v["prefs"]) if v.get("prefs") else {}
     return v
 
 
 VISITOR_COLUMNS = ("sid", "role", "picked", "servings", "result", "builds_day", "builds",
                    "created_at", "seen_at", "options", "options_week", "searches_day",
                    "searches", "kroger_access", "kroger_refresh", "kroger_expires",
-                   "kroger_state", "cart_added")
+                   "kroger_state", "cart_added", "prefs")
 
 
 def save_visitor(v: dict) -> None:
     row = dict(v, picked=json.dumps(sorted(v["picked"])), seen_at=now(),
                searches=v.get("searches") or 0)
-    for col in ("result", "options", "kroger_state", "cart_added"):
+    for col in ("result", "options", "kroger_state", "cart_added", "prefs"):
         row[col] = json.dumps(v[col]) if v.get(col) else None
     con = connect()
     with con:
@@ -271,7 +280,7 @@ def new_visitor() -> dict:
             "builds": 0, "created_at": now(), "options": None, "options_week": None,
             "searches_day": None, "searches": 0, "kroger_access": None,
             "kroger_refresh": None, "kroger_expires": None, "kroger_state": None,
-            "cart_added": None}
+            "cart_added": None, "prefs": {}}
 
 
 def options_for(v: dict) -> list:
@@ -280,6 +289,25 @@ def options_for(v: dict) -> list:
     if v.get("options") and v.get("options_week") == w["version"]:
         return v["options"]
     return w["options"]
+
+
+SAVE_STEPS = (0, 2, 4)       # "Save at least" choices, dollars
+TIME_STEPS = (0, 30, 45)     # "Ready in" choices, minutes (0 = any)
+GROUP_ORDER = [g for g, _ in PROTEIN_GROUPS] + ["Other"]
+
+
+def read_prefs(form: dict) -> dict:
+    """The filter bar's settings, from a submitted form, kept to the allowed choices."""
+    def number(name, allowed):
+        try:
+            x = int((form.get(name) or ["0"])[0])
+        except ValueError:
+            return 0
+        return x if x in allowed else 0
+    return {"min_save": number("min_save", SAVE_STEPS),
+            "max_time": number("max_time", TIME_STEPS),
+            "proteins": [g for g in GROUP_ORDER if g in form.get("protein", [])],
+            "avoid": " ".join((form.get("avoid") or [""])[0].split())[:120]}
 
 
 def searches_left(v: dict) -> int:
@@ -411,6 +439,25 @@ h3 { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: u
 .saves { position: absolute; top: 12px; left: 12px; background: var(--card); color: var(--sale);
          font-weight: 700; font-size: .85rem; padding: 4px 11px; border-radius: 999px;
          box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+.filters { display: grid; gap: 10px; background: var(--card); border: 1px solid var(--line);
+           border-radius: 16px; padding: 14px 18px; margin: 0 0 14px; box-shadow: var(--shadow); }
+.frow { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.flabel { flex: 0 0 104px; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { position: relative; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line);
+        font-size: .88rem; font-weight: 500; cursor: pointer; user-select: none; }
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.chip:has(input:checked) { background: var(--accent-soft); border-color: var(--accent);
+                           color: var(--accent); font-weight: 600; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.filters .avoid { flex: 1 1 220px; max-width: 360px; font: inherit; font-size: .9rem;
+                  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line);
+                  background: var(--bg); color: var(--text); }
+.shown { color: var(--muted); font-size: .9rem; margin: -6px 0 14px; min-height: 0; }
+.shown:empty { display: none; }
+.shown a { color: var(--accent); font-weight: 600; }
+.card.gone { display: none; }
+@media (max-width: 560px) { .flabel { flex-basis: 100%; } }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px;
            flex-wrap: wrap; background: var(--card); border: 1px solid var(--line);
            border-radius: 16px; padding: 14px 16px 14px 20px; margin: 0 0 20px; box-shadow: var(--shadow); }
@@ -674,7 +721,43 @@ def toolbar(v: dict, count: int) -> str:
             f'<div class="do">{note}{button}</div></div>')
 
 
-def options_page(v: dict, thanks: bool) -> bytes:
+def filter_bar(v: dict, opts: list) -> str:
+    """Save at least / protein / time / avoid. Filtering happens in the page; the choices
+    are remembered for the visitor and steer "Find more like this"."""
+    prefs = v.get("prefs") or {}
+    sales = this_week()["sales"]
+    groups = {protein_group(m) for m in (main_order(sales) if sales else [])}
+    groups |= {protein_group(r.get("main") or "") for r in opts if r.get("main")}
+
+    def chip(kind, name, value, label, on):
+        return (f'<label class="chip"><input type="{kind}" name="{name}" value="{esc(value)}" '
+                f'form="build"{" checked" if on else ""}>{esc(label)}</label>')
+    save = "".join(chip("radio", "min_save", x, f"${x}+" if x else "Any",
+                        x == prefs.get("min_save", 0)) for x in SAVE_STEPS)
+    time_ = "".join(chip("radio", "max_time", x, f"{x} min or less" if x else "Any",
+                         x == prefs.get("max_time", 0)) for x in TIME_STEPS)
+    prot = "".join(chip("checkbox", "protein", g, g, g in prefs.get("proteins", []))
+                   for g in GROUP_ORDER if g in groups)
+    return f"""<div class="filters noprint">
+  <div class="frow"><span class="flabel">Save at least</span><div class="chips">{save}</div></div>
+  <div class="frow"><span class="flabel">Protein</span><div class="chips">{prot}</div></div>
+  <div class="frow"><span class="flabel">Ready in</span><div class="chips">{time_}</div></div>
+  <div class="frow"><span class="flabel">Avoid</span><input class="avoid" name="avoid"
+    form="build" maxlength="120" value="{esc(prefs.get("avoid", ""))}"
+    placeholder="e.g. mushrooms, dairy, pork" aria-label="Foods to avoid"></div>
+</div>"""
+
+
+def card_data(rec: dict) -> str:
+    """What the filter bar looks at, on each dinner card."""
+    lines = [i.get("original") or i.get("name") or "" for i in rec.get("extendedIngredients", [])]
+    text = " ".join([rec.get("title") or ""] + lines).lower()
+    return (f'data-save="{rec.get("saves") or 0:.2f}" '
+            f'data-group="{esc(protein_group(rec.get("main") or ""))}" '
+            f'data-time="{int(rec.get("readyInMinutes") or 0)}" data-text="{esc(text)}"')
+
+
+def options_page(v: dict, thanks: bool, note: str = "") -> bytes:
     opts = options_for(v)
     if not opts:
         grid = ('<p class="empty">This week\'s dinners are still being picked - check back in a '
@@ -685,7 +768,7 @@ def options_page(v: dict, thanks: bool) -> bytes:
         cards = []
         for rec in opts:
             checked = " checked" if str(rec["id"]) in v["picked"] else ""
-            cards.append(f"""<label class="card">
+            cards.append(f"""<label class="card" {card_data(rec)}>
   <input type="checkbox" name="pick" value="{esc(rec["id"])}" form="build"{checked}>
   {image_tag(rec, "photo")}<span class="tick">{ICON_CHECK}</span>{saves_badge(rec)}
   <div class="body"><div class="title">{esc(rec.get("title") or "")}</div>
@@ -697,7 +780,9 @@ def options_page(v: dict, thanks: bool) -> bytes:
 <p class="sub">Every dinner is built around something on sale at Kroger. Pick the ones you
 want and we'll make one shopping list for all of them. Savings shown are for
 {ESTIMATE_SERVINGS} servings of each dinner.</p>
-{toolbar(v, len(opts))}{grid}{last}{footer(v, "options", thanks)}
+{filter_bar(v, opts) if opts else ""}{toolbar(v, len(opts))}
+<p class="shown noprint" id="shown">{esc(FILTER_NOTES.get(note, ""))}</p>
+{grid}{last}{footer(v, "options", thanks)}
 <form id="build" method="post" action="/build" data-busy="Building your shopping list. This takes under a minute.">
 <div class="bar"><div class="inner">
   <span id="count"></span><span class="spacer"></span>
@@ -716,19 +801,97 @@ function update() {
   document.getElementById('go').disabled = !n;
   const more = document.getElementById('more');
   if (more) {
-    const total = boxes.length;
+    const total = boxes.length, like = filtersActive();
     document.getElementById('more-label').textContent =
-      n ? 'Keep ' + n + ', find ' + (total - n) + ' new' : 'Find new options';
+      n ? 'Keep ' + n + ', find ' + (total - n) + (like ? ' more like this' : ' new')
+        : (like ? 'Find more like this' : 'Find new options');
     more.disabled = n >= total;
   }
 }
-boxes.forEach(b => b.addEventListener('change', update)); update();
+boxes.forEach(b => b.addEventListener('change', update));
+""" + FILTER_JS.replace("GROUPS_JSON", json.dumps(AVOID_GROUPS)) + """
 const servings = document.querySelector('input[name=servings]');
 document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
   servings.value = Math.min(12, Math.max(1, (+servings.value || 4) + +b.dataset.step));
 }));
 """
     return page("Pick dinners", body, script)
+
+
+FILTER_NOTES = {"none": "No dinners on sale this week fit those filters - try loosening them."}
+
+# Filters the cards in the page (same rules as make_plan.fits) and remembers the choices
+FILTER_JS = r"""
+const GROUPS = GROUPS_JSON;
+const cards = [...document.querySelectorAll('.card')];
+const q = s => document.querySelector(s), qa = s => [...document.querySelectorAll(s)];
+function avoidWords(text) {
+  const out = [];
+  for (let t of text.toLowerCase().split(/[,;\n]+/)) {
+    t = t.trim();
+    if (!t) continue;
+    const key = GROUPS[t.replace(/s+$/, '')] ? t.replace(/s+$/, '') : t;
+    for (let w of (GROUPS[key] || [t])) {
+      if (w.endsWith('s') && w.length > 3 && !GROUPS[w]) w = w.slice(0, -1);
+      out.push(w);
+    }
+  }
+  return out;
+}
+const escRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function filters() {
+  const pick = n => +((q('input[name=' + n + ']:checked') || {}).value || 0);
+  return {min: pick('min_save'), time: pick('max_time'),
+          prot: qa('input[name=protein]:checked').map(b => b.value),
+          words: avoidWords(q('input[name=avoid]') ? q('input[name=avoid]').value : '')};
+}
+function filtersActive() {
+  const f = filters();
+  return !!(f.min || f.time || f.prot.length || f.words.length);
+}
+function applyFilters() {
+  const f = filters(), res = f.words.map(w => new RegExp('\\b' + escRe(w) + '(e?s)?\\b'));
+  let hidden = 0;
+  cards.forEach(c => {
+    const d = c.dataset, picked = c.querySelector('input[name=pick]').checked;
+    const out = !picked && (+d.save < f.min || (f.prot.length && !f.prot.includes(d.group)) ||
+      (f.time && +d.time > f.time) || res.some(r => r.test(d.text)));
+    c.classList.toggle('gone', out);
+    if (out) hidden++;
+  });
+  const shown = q('#shown');
+  if (filtersActive()) {
+    shown.innerHTML = 'Showing ' + (cards.length - hidden) + ' of ' + cards.length + ' dinners' +
+      (hidden ? ' · ' + hidden + ' hidden by your filters' : '') +
+      ' · <a href="#" id="clear">Clear filters</a>';
+    q('#clear').onclick = e => {
+      e.preventDefault();
+      qa('.filters input').forEach(i => {
+        if (i.type === 'text') i.value = '';
+        else i.checked = i.type === 'radio' && i.value === '0';
+      });
+      changed();
+    };
+  } else if (!shown.dataset.note) shown.textContent = '';
+  update();
+}
+let saveTimer;
+function changed() {
+  applyFilters();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const data = new URLSearchParams();
+    qa('.filters input').forEach(i => {
+      if (i.type === 'text' || i.checked) data.append(i.name, i.value);
+    });
+    fetch('/prefs', {method: 'POST', body: data}).catch(() => {});
+  }, 500);
+}
+if (q('#shown').textContent) q('#shown').dataset.note = '1';
+qa('.filters input').forEach(i => i.addEventListener(i.type === 'text' ? 'input' : 'change', changed));
+boxes.forEach(b => b.addEventListener('change', applyFilters));
+applyFilters();
+"""
 
 
 CART_NOTES = {
@@ -949,7 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
         if not v["role"]:
             return self.send_page(login_page())
         if path == "/":
-            self.send_page(options_page(v, thanks))
+            self.send_page(options_page(v, thanks, (params.get("note") or [""])[0]))
         elif path == "/list" and v["result"]:
             self.send_page(list_page(v, thanks, (params.get("cart") or [""])[0]))
         elif path == "/kroger/callback":
@@ -975,6 +1138,11 @@ class Handler(BaseHTTPRequestHandler):
             self.feedback(form)
         elif self.path == "/more":
             self.more(form)
+        elif self.path == "/prefs":
+            v["prefs"] = read_prefs(form)
+            save_visitor(v)
+            self.send_response(204)
+            self.finish_headers()
         elif self.path == "/cart" and v["result"] and kroger_cart.enabled():
             self.cart(form)
         elif self.path == "/refresh" and v["role"] == "admin":
@@ -1047,6 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
     def more(self, form: dict) -> None:
         """Keep the dinners the visitor ticked, replace the rest with new ones (theirs only)."""
         v, w = self.visitor, this_week()
+        v["prefs"] = prefs = read_prefs(form)
         shown = options_for(v)
         ids = set(form.get("pick", []))
         keep = [r for r in shown if str(r["id"]) in ids]
@@ -1062,16 +1231,21 @@ class Handler(BaseHTTPRequestHandler):
         if not searches_left(v):
             return self.send_page(error_page(
                 "You've used today's new-option searches - try again tomorrow."), 429)
+        if not main_order(w["sales"], prefs):  # nothing on sale fits - don't spend a search
+            save_visitor(v)
+            return self.go_to("/?note=none")
         today = datetime.now().strftime("%Y-%m-%d")
         if v.get("searches_day") != today:
             v["searches_day"], v["searches"] = today, 0
         v["searches"] += 1
         save_visitor(v)  # count the search even if it fails part-way
-        print(f"Finding {wanted} new options (keeping {len(keep)})...")
-        new = find_dinners(w["sales"], wanted, per_main=2, avoid=shown)
+        print(f"Finding {wanted} new options (keeping {len(keep)}) for {prefs}...")
+        new = find_dinners(w["sales"], wanted, per_main=2, avoid=shown, prefs=prefs)
         if new:
             add_savings(new, w["sales"])
-        v.update(options=keep + new, options_week=w["version"],
+        # A short search keeps some of the old ones, so the page never empties out
+        rest = [r for r in shown if r not in keep][:max(0, wanted - len(new))]
+        v.update(options=keep + new + rest, options_week=w["version"],
                  picked={str(r["id"]) for r in keep})
         save_visitor(v)
         print(f"Done: {len(new)} new options.")
