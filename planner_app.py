@@ -792,7 +792,8 @@ def options_page(v: dict, thanks: bool, note: str = "") -> bytes:
                 'search for recipes.</p>')
     else:
         cards = []
-        for rec in opts:
+        # Biggest savings first (the order they were found in doesn't mean anything)
+        for rec in sorted(opts, key=lambda r: -(r.get("saves") or 0)):
             checked = " checked" if str(rec["id"]) in v["picked"] else ""
             cards.append(f"""<label class="card" {card_data(rec)}>
   <input type="checkbox" name="pick" value="{esc(rec["id"])}" form="build"{checked}>

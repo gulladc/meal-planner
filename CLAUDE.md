@@ -38,7 +38,7 @@ notes live in the Google Doc "On sale recipes app".
   They steer "Find more like this": main_order(sales, prefs) keeps only those proteins and
   dinner savings, the prompt gets the time limit and foods to avoid, and fits() rejects
   pages that break them. No on-sale main fits -> /?note=none without spending a search.
-- main_order: mains ranked by dinner_savings (about 1.5 lb / 4 servings); mains under
+- Cards are shown biggest `saves` first. main_order: mains ranked by dinner_savings (about 1.5 lb / 4 servings); mains under
   MIN_DINNER_SAVINGS ($1) are skipped, and the shared set drops dinners saving under $1.
 - Each option carries `saves` (its own sale savings at 4 servings, one small Claude list
   per dinner, computed when options are found; `fill_missing_savings` backfills).
