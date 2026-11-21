@@ -497,6 +497,17 @@ ul.list li + li { border-top: 1px solid var(--line); }
 .deal { display: block; color: var(--muted); font-size: .85rem; margin-top: 2px; }
 .item input:checked ~ .what { opacity: .45; }
 .item input:checked ~ .what .name { text-decoration: line-through; }
+ul.list li.pick { display: flex; align-items: center; }
+li.pick .item { flex: 1; min-width: 0; }
+.addcart { flex: none; display: flex; align-items: center; gap: 6px; margin-right: 14px;
+           padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line);
+           color: var(--muted); font-size: .8rem; font-weight: 600; cursor: pointer;
+           white-space: nowrap; }
+.addcart input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.addcart:has(input:checked) { background: var(--accent-soft); border-color: var(--accent);
+                              color: var(--accent); }
+@media (max-width: 560px) { ul.list li.pick { flex-wrap: wrap; }
+  li.pick .item { flex-basis: 100%; } .addcart { margin: -4px 16px 12px 50px; } }
 .pill { flex: none; background: var(--sale-soft); color: var(--sale); font-weight: 700;
         font-size: .8rem; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
 
@@ -732,7 +743,8 @@ CART_NOTES = {
 
 
 def cart_panel(v: dict, items: int, note: str) -> str:
-    """The "add to my Kroger cart" box on the list page."""
+    """The "add to my Kroger cart" box on the list page. Which sale items go in is chosen
+    with the "Add to cart" toggle on each one (all on to start)."""
     if not items or not kroger_cart.enabled():
         return ""
     things = f"{items} sale {'item' if items == 1 else 'items'}"
@@ -744,17 +756,34 @@ def cart_panel(v: dict, items: int, note: str) -> str:
                f' {esc(nice_date(added["at"]))}</b>Open <a href="https://www.kroger.com/cart" '
                f'target="_blank" rel="noopener">your Kroger cart</a> to check amounts, pick a '
                f'delivery time and check out.')
-        button = ('<button type="submit" data-again>Add them again</button>')
+        button = '<button type="submit" id="cart-go" data-again>Add them again</button>'
     else:
-        say = (f'<b>Send the {things} to your Kroger cart</b>The first time, Kroger asks you to '
-               f'sign in and allow it. Nothing is bought - you check out on kroger.com.')
-        button = f'<button class="cta" type="submit">Add {things} to my Kroger cart</button>'
+        say = (f'<b>Send the {things} to your Kroger cart</b>Untick any you already have. The '
+               f'first time, Kroger asks you to sign in and allow it. Nothing is bought - you '
+               f'check out on kroger.com.')
+        button = (f'<button class="cta" type="submit" id="cart-go">'
+                  f'Add {things} to my Kroger cart</button>')
     return (f'<div class="cart noprint">{err}<div class="say">{say}</div>'
-            f'<form method="post" action="/cart" data-busy="Adding items to your Kroger cart...">'
-            f'{button}</form></div>')
+            f'<form id="cartform" method="post" action="/cart" '
+            f'data-busy="Adding items to your Kroger cart...">{button}</form></div>')
+
+
+def add_toggle(index: int) -> str:
+    return (f'<label class="addcart noprint"><input type="checkbox" name="add" value="{index}" '
+            f'form="cartform" checked>Add to cart</label>')
 
 
 CART_JS = """
+const adds = document.querySelectorAll('input[name=add]'), go = document.getElementById('cart-go');
+function cartCount() {
+  const n = [...adds].filter(b => b.checked).length, all = adds.length;
+  go.disabled = !n;
+  go.textContent = 'again' in go.dataset
+    ? 'Add ' + (n < all ? n + ' of ' + all : 'them') + ' again'
+    : 'Add ' + (n < all ? n + ' of ' + all : all) + ' sale ' +
+      (all === 1 ? 'item' : 'items') + ' to my Kroger cart';
+}
+if (go) { adds.forEach(b => b.addEventListener('change', cartCount)); cartCount(); }
 const again = document.querySelector('[data-again]');
 if (again) again.addEventListener('click', e => {
   if (!confirm('Add these items to your Kroger cart again? They would go on top of the ones already there.'))
@@ -770,23 +799,28 @@ def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
   <div class="title">{esc(rec.get("title") or "")}</div><div class="meta">{source_line(rec)}</div>
   </div></div>""" for rec in plan)
 
-    def item(s, deal="", pill=""):
-        return (f'<li><label class="item"><input type="checkbox"><span class="box">{ICON_CHECK}</span>'
+    cart_on = kroger_cart.enabled()
+
+    def item(s, deal="", pill="", toggle=""):
+        return (f'<li{" class=pick" if toggle else ""}><label class="item"><input type="checkbox"><span class="box">{ICON_CHECK}</span>'
                 f'<span class="what"><span class="name">{esc(s["name"])}</span> '
-                f'<span class="qty">· {esc(s["quantity"])}</span>{deal}</span>{pill}</label></li>')
+                f'<span class="qty">· {esc(s["quantity"])}</span>{deal}</span>{pill}</label>'
+                f'{toggle}</li>')
 
     parts = []
     on_sale = [s for s in shopping if s["sale"]]
     if on_sale:
         lis = []
-        for s in on_sale:
+        for i, s in enumerate(shopping):
+            if not s["sale"]:
+                continue
             sale = s["sale"]
             pill = (f'<span class="pill">save ${sale["saved"]:.2f}</span>'
                     if sale["saved"] >= 0.01 else "")
             ends = f' · ends {esc(nice_date(sale["expires"]))}' if sale["expires"] else ""
             deal = (f'<span class="deal">{esc(sale["product"])} · {esc(price_str(sale))}'
                     f'{ends}</span>')
-            lis.append(item(s, deal, pill))
+            lis.append(item(s, deal, pill, add_toggle(i) if cart_on else ""))
         parts.append(f'<h3>On sale this week</h3><ul class="list">{"".join(lis)}</ul>')
     aisles = {}
     for s in shopping:
@@ -927,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/more":
             self.more(form)
         elif self.path == "/cart" and v["result"] and kroger_cart.enabled():
-            self.cart()
+            self.cart(form)
         elif self.path == "/refresh" and v["role"] == "admin":
             search_options()
             self.go_to("/")
@@ -1025,11 +1059,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- Kroger cart
 
-    def kroger_sign_in(self) -> None:
+    def kroger_sign_in(self, picks: list) -> None:
         """Send the visitor to Kroger to allow adding to their cart; back at /kroger/callback."""
         v = self.visitor
         redirect = kroger_cart.redirect_uri()
-        v["kroger_state"] = {"state": secrets.token_urlsafe(24), "redirect": redirect}
+        v["kroger_state"] = {"state": secrets.token_urlsafe(24), "redirect": redirect,
+                             "picks": picks}
         save_visitor(v)
         self.go_to(kroger_cart.authorize_url(redirect, v["kroger_state"]["state"]))
 
@@ -1049,27 +1084,32 @@ class Handler(BaseHTTPRequestHandler):
             return tok["access"]
         return None
 
-    def add_list_to_cart(self, token: str) -> None:
+    def add_list_to_cart(self, token: str, picks: list) -> None:
+        """picks: positions in the shopping list of the sale items the visitor left ticked."""
         v = self.visitor
         shopping = v["result"][1]
-        items = kroger_cart.cart_items(shopping, this_week()["sales"])
+        chosen = [shopping[i] for i in picks if 0 <= i < len(shopping)]
+        items = kroger_cart.cart_items(chosen, this_week()["sales"])
         if not items:
-            return self.send_page(error_page("This list has no sale items to add."), 400)
+            return self.go_to("/list")
         kroger_cart.add_to_cart(token, items)
         print(f"Added {len(items)} items to a Kroger cart.")
         v["cart_added"] = {"at": now(), "count": len(items)}
         save_visitor(v)
         self.go_to("/list")
 
-    def cart(self) -> None:
+    def cart(self, form: dict) -> None:
+        picks = sorted({int(x) for x in form.get("add", []) if x.isdigit()})
+        if not picks:
+            return self.go_to("/list")
         token = self.kroger_token()
         if not token:
-            return self.kroger_sign_in()
+            return self.kroger_sign_in(picks)
         try:
-            self.add_list_to_cart(token)
+            self.add_list_to_cart(token, picks)
         except kroger_cart.NeedsSignIn:  # Kroger no longer accepts it - sign in again
             self.visitor.update(kroger_access=None, kroger_refresh=None, kroger_expires=None)
-            self.kroger_sign_in()
+            self.kroger_sign_in(picks)
 
     def kroger_callback(self, params: dict) -> None:
         v = self.visitor
@@ -1086,7 +1126,7 @@ class Handler(BaseHTTPRequestHandler):
                  kroger_expires=tok["expires"])
         save_visitor(v)
         if v["result"]:
-            self.add_list_to_cart(tok["access"])
+            self.add_list_to_cart(tok["access"], pending.get("picks") or [])
         else:
             self.go_to("/")
 

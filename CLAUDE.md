@@ -38,7 +38,9 @@ notes live in the Google Doc "On sale recipes app".
 - `kroger_cart.py` - "Add to my Kroger cart" on the list page (POST /cart): each visitor
   signs in at Kroger once (OAuth code flow, scope cart.basic:write, state checked at
   /kroger/callback); tokens live on the visitor row and refresh themselves. Only the
-  list's sale items go in (upc = sale product_id, quantity = ceil(units), DELIVERY).
+  sale items whose "Add to cart" toggle is on go in (form field `add` = position in the
+  shopping list, carried through sign-in in kroger_state; upc = sale product_id,
+  quantity = ceil(units), DELIVERY). The round "got it" ticks are a separate checklist.
   The Cart API can only add, so `cart_added` shows "Added on ..." + an add-again confirm.
   Hidden until KROGER_REDIRECT_URI is set (it must be registered in Kroger's portal).
 - `weekly_update.py` - same weekly refresh, run by hand or a scheduler.
