@@ -544,6 +544,7 @@ input[type=password]:focus, textarea:focus, .fb input:focus { outline: 2px solid
 .cart .say a { color: var(--accent); font-weight: 600; }
 .cart form { margin: 0; }
 .cart .error { flex-basis: 100%; margin: 0; }
+.cart .say .error { margin-top: 8px; } .cart .say .error ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 560px) { .cart form, .cart button { width: 100%; } }
 footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); display: flex;
          gap: 10px 22px; flex-wrap: wrap; align-items: flex-start; color: var(--muted); font-size: .92rem; }
@@ -756,6 +757,11 @@ def cart_panel(v: dict, items: int, note: str) -> str:
                f' {esc(nice_date(added["at"]))}</b>Open <a href="https://www.kroger.com/cart" '
                f'target="_blank" rel="noopener">your Kroger cart</a> to check amounts, pick a '
                f'delivery time and check out.')
+        if added.get("failed"):
+            names = "".join(f"<li>{esc(x)}</li>" for x in added["failed"])
+            say += (f'<div class="error">Kroger wouldn&#39;t take {"this one" if len(added["failed"]) == 1 else "these"}'
+                    f' - add {"it" if len(added["failed"]) == 1 else "them"} on kroger.com:'
+                    f'<ul>{names}</ul></div>')
         button = '<button type="submit" id="cart-go" data-again>Add them again</button>'
     else:
         say = (f'<b>Send the {things} to your Kroger cart</b>Untick any you already have. The '
@@ -1092,9 +1098,10 @@ class Handler(BaseHTTPRequestHandler):
         items = kroger_cart.cart_items(chosen, this_week()["sales"])
         if not items:
             return self.go_to("/list")
-        kroger_cart.add_to_cart(token, items)
-        print(f"Added {len(items)} items to a Kroger cart.")
-        v["cart_added"] = {"at": now(), "count": len(items)}
+        failed = kroger_cart.add_to_cart(token, items)
+        print(f"Added {len(items) - len(failed)} of {len(items)} items to a Kroger cart.")
+        v["cart_added"] = {"at": now(), "count": len(items) - len(failed),
+                           "failed": [i["name"] for i in failed]}
         save_visitor(v)
         self.go_to("/list")
 

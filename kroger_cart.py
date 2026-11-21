@@ -99,9 +99,10 @@ def cart_items(shopping: list, sales: list) -> list:
     return out
 
 
-def add_to_cart(access_token: str, items: list) -> None:
-    body = json.dumps({"items": [{"upc": i["upc"], "quantity": i["quantity"],
-                                  "modality": MODALITY} for i in items]}).encode()
+def _put(access_token: str, items: list, modality=MODALITY) -> None:
+    body = json.dumps({"items": [dict({"upc": i["upc"], "quantity": i["quantity"]},
+                                      **({"modality": modality} if modality else {}))
+                                 for i in items]}).encode()
     req = urllib.request.Request(CART_URL, data=body, method="PUT", headers={
         "Authorization": f"Bearer {access_token}", "Content-Type": "application/json",
         "Accept": "application/json"})
@@ -113,3 +114,31 @@ def add_to_cart(access_token: str, items: list) -> None:
         if e.code == 401:
             raise NeedsSignIn(detail) from None
         raise RuntimeError(f"Kroger cart -> HTTP {e.code}: {detail}") from None
+
+
+def add_to_cart(access_token: str, items: list) -> list:
+    """Add the items; returns the ones Kroger wouldn't take. One bad item makes Kroger
+    refuse the whole batch, so after a failure each item is tried on its own."""
+    try:
+        _put(access_token, items)
+        return []
+    except RuntimeError as e:
+        print(f"  ! Cart batch of {len(items)} failed: {e}")
+    failed = []
+    for i in items:
+        what = f"{i['name'][:50]} (upc {i['upc']}, qty {i['quantity']})"
+        try:
+            _put(access_token, [i])
+            print(f"    ok: {what}")
+            continue
+        except RuntimeError as e:
+            print(f"    failed: {what}: {e}")
+        try:  # maybe the delivery setting is the problem: let Kroger use the cart's own
+            _put(access_token, [i], modality=None)
+            print(f"    ok without modality: {what}")
+        except RuntimeError as e:
+            print(f"    failed without modality too: {e}")
+            failed.append(i)
+    if len(failed) == len(items):
+        raise RuntimeError("Kroger wouldn't add any of these items to your cart right now.")
+    return failed
