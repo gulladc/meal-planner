@@ -40,10 +40,12 @@ notes live in the Google Doc "On sale recipes app".
   /kroger/callback); tokens live on the visitor row and refresh themselves. Non-sale
   items: when a list is built, `match_products` searches Kroger with the "search" term
   Claude wrote for each line, drops what the delivery hub can't bring, and one Claude
-  call picks a plain product (or null) -> `match` on the line; pantry toggles start off.
-  Only the lines whose "Add to cart" toggle is on go in (form field `add` = position in the
+  call picks a plain product (or null) -> `match` on the line. With the cart on, each
+  row's one tick means "buy this" (pantry starts unticked, unticked rows fade; rows with
+  no product have no tick); without it the ticks are a plain in-store checklist.
+  Only ticked lines go in (form field `add` = position in the
   shopping list, carried through sign-in in kroger_state; upc = sale product_id,
-  quantity = ceil(units), DELIVERY). The round "got it" ticks are a separate checklist.
+  quantity = ceil(units), DELIVERY).
   The Cart API can only add, so `cart_added` shows "Added on ..." + an add-again confirm.
   Hidden until KROGER_REDIRECT_URI is set (it must be registered in Kroger's portal).
 - `weekly_update.py` - same weekly refresh, run by hand or a scheduler.

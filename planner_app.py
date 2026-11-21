@@ -497,17 +497,11 @@ ul.list li + li { border-top: 1px solid var(--line); }
 .deal { display: block; color: var(--muted); font-size: .85rem; margin-top: 2px; }
 .item input:checked ~ .what { opacity: .45; }
 .item input:checked ~ .what .name { text-decoration: line-through; }
-ul.list li.pick { display: flex; align-items: center; }
-li.pick .item { flex: 1; min-width: 0; }
-.addcart { flex: none; display: flex; align-items: center; gap: 6px; margin-right: 14px;
-           padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line);
-           color: var(--muted); font-size: .8rem; font-weight: 600; cursor: pointer;
-           white-space: nowrap; }
-.addcart input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
-.addcart:has(input:checked) { background: var(--accent-soft); border-color: var(--accent);
-                              color: var(--accent); }
-@media (max-width: 560px) { ul.list li.pick { flex-wrap: wrap; }
-  li.pick .item { flex-basis: 100%; } .addcart { margin: -4px 16px 12px 50px; } }
+/* Kroger cart on: the tick means "buy this" - ticked reads normally, unticked fades */
+.buy .item input:checked ~ .what { opacity: 1; }
+.buy .item input:checked ~ .what .name { text-decoration: none; }
+.buy .item input:not(:checked) ~ .what, .buy .item input:not(:checked) ~ .pill { opacity: .45; }
+.item.off { cursor: default; } .item.off .box { visibility: hidden; }
 .pill { flex: none; background: var(--sale-soft); color: var(--sale); font-weight: 700;
         font-size: .8rem; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
 
@@ -744,8 +738,8 @@ CART_NOTES = {
 
 
 def cart_panel(v: dict, items: int, note: str) -> str:
-    """The "add to my Kroger cart" box on the list page. Which items go in is chosen with
-    the "Add to cart" toggle on each one (on to start, except pantry items)."""
+    """The "add to my Kroger cart" box on the list page. The ticks on the list choose
+    what goes in (all on to start, except pantry items)."""
     if not items or not kroger_cart.enabled():
         return ""
     things = f"{items} {'item' if items == 1 else 'items'}"
@@ -764,9 +758,8 @@ def cart_panel(v: dict, items: int, note: str) -> str:
                     f'<ul>{names}</ul></div>')
         button = '<button type="submit" id="cart-go" data-again>Add them again</button>'
     else:
-        say = (f'<b>Send your list to your Kroger cart</b>Use the Add to cart switches to '
-               f'choose - pantry items start off. The first time, Kroger asks you to sign in '
-               f'and allow it. Nothing is bought - you check out on kroger.com.')
+        say = ('<b>Order it from Kroger</b>Untick anything you already have, and we&#39;ll '
+               'add the rest to your Kroger cart. You check out on kroger.com.')
         button = (f'<button class="cta" type="submit" id="cart-go">'
                   f'Add {things} to my Kroger cart</button>')
     return (f'<div class="cart noprint">{err}<div class="say">{say}</div>'
@@ -774,20 +767,13 @@ def cart_panel(v: dict, items: int, note: str) -> str:
             f'data-busy="Adding items to your Kroger cart...">{button}</form></div>')
 
 
-def add_toggle(index: int, on: bool = True) -> str:
-    return (f'<label class="addcart noprint"><input type="checkbox" name="add" value="{index}" '
-            f'form="cartform"{" checked" if on else ""}>Add to cart</label>')
-
-
 CART_JS = """
 const adds = document.querySelectorAll('input[name=add]'), go = document.getElementById('cart-go');
 function cartCount() {
-  const n = [...adds].filter(b => b.checked).length, all = adds.length;
+  const n = [...adds].filter(b => b.checked).length, things = n + (n === 1 ? ' item' : ' items');
   go.disabled = !n;
-  go.textContent = 'again' in go.dataset
-    ? 'Add ' + (n < all ? n + ' of ' + all : 'them') + ' again'
-    : 'Add ' + (n < all ? n + ' of ' + all : all) + ' ' +
-      (all === 1 ? 'item' : 'items') + ' to my Kroger cart';
+  go.textContent = 'again' in go.dataset ? 'Add ' + things + ' again'
+                                         : 'Add ' + things + ' to my Kroger cart';
 }
 if (go) { adds.forEach(b => b.addEventListener('change', cartCount)); cartCount(); }
 const again = document.querySelector('[data-again]');
@@ -805,13 +791,22 @@ def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
   <div class="title">{esc(rec.get("title") or "")}</div><div class="meta">{source_line(rec)}</div>
   </div></div>""" for rec in plan)
 
-    cart_on = kroger_cart.enabled()
+    # With the Kroger cart on, each row's tick means "add this to my cart"; otherwise
+    # it's a plain checklist for shopping in the store
+    cart_on = kroger_cart.enabled() and any(x["sale"] or x.get("match") for x in shopping)
+    ul = '<ul class="list buy">' if cart_on else '<ul class="list">'
 
-    def item(s, deal="", pill="", toggle=""):
-        return (f'<li{" class=pick" if toggle else ""}><label class="item"><input type="checkbox"><span class="box">{ICON_CHECK}</span>'
-                f'<span class="what"><span class="name">{esc(s["name"])}</span> '
-                f'<span class="qty">· {esc(s["quantity"])}</span>{deal}</span>{pill}</label>'
-                f'{toggle}</li>')
+    def item(s, deal="", pill="", pick=None):
+        """pick: (position in the list, ticked?) in cart mode; "none" = no Kroger product."""
+        what = (f'<span class="what"><span class="name">{esc(s["name"])}</span> '
+                f'<span class="qty">· {esc(s["quantity"])}</span>{deal}</span>{pill}')
+        if pick == "none":
+            return f'<li><div class="item off"><span class="box"></span>{what}</div></li>'
+        box = '<input type="checkbox">'
+        if pick:
+            box = (f'<input type="checkbox" name="add" value="{pick[0]}" form="cartform"'
+                   f'{" checked" if pick[1] else ""}>')
+        return f'<li><label class="item">{box}<span class="box">{ICON_CHECK}</span>{what}</label></li>'
 
     parts = []
     on_sale = [s for s in shopping if s["sale"]]
@@ -826,31 +821,30 @@ def list_page(v: dict, thanks: bool, cart_note: str = "") -> bytes:
             ends = f' · ends {esc(nice_date(sale["expires"]))}' if sale["expires"] else ""
             deal = (f'<span class="deal">{esc(sale["product"])} · {esc(price_str(sale))}'
                     f'{ends}</span>')
-            lis.append(item(s, deal, pill, add_toggle(i) if cart_on else ""))
-        parts.append(f'<h3>On sale this week</h3><ul class="list">{"".join(lis)}</ul>')
+            lis.append(item(s, deal, pill, (i, True) if cart_on else None))
+        parts.append(f'<h3>On sale this week</h3>{ul}{"".join(lis)}</ul>')
     def other(i, s):
         """A non-sale line, with the Kroger product picked for it (if the list has picks)."""
-        if not cart_on or "match" not in s:
+        if not cart_on:
             return item(s)
-        m = s["match"]
+        m = s.get("match")
         if not m:
-            return item(s, '<span class="deal">No good match at Kroger - add it yourself</span>')
+            return item(s, '<span class="deal">Not at Kroger - get it separately</span>', "", "none")
         per_lb = "/lb" if m.get("sold_by") == "WEIGHT" else ""
         times = f'{m["quantity"]} × ' if m["quantity"] > 1 else ""
         deal = (f'<span class="deal">{times}{esc(m["product"])} · {esc(m["size"])} · '
                 f'${m["price"]:.2f}{per_lb}</span>')
-        return item(s, deal, "", add_toggle(i, on=not s.get("pantry")))
+        return item(s, deal, "", (i, not s.get("pantry")))
 
     aisles = {}
     for i, s in enumerate(shopping):
         if not s["sale"] and not s.get("pantry"):
             aisles.setdefault(s["aisle"], []).append((i, s))
     for aisle, items in aisles.items():
-        parts.append(f'<h3>{esc(aisle)}</h3><ul class="list">'
-                     f'{"".join(other(i, s) for i, s in items)}</ul>')
+        parts.append(f'<h3>{esc(aisle)}</h3>{ul}{"".join(other(i, s) for i, s in items)}</ul>')
     pantry = [(i, s) for i, s in enumerate(shopping) if s.get("pantry")]
     if pantry:
-        parts.append(f'<h3>Check your pantry first</h3><ul class="list">'
+        parts.append(f'<h3>Check your pantry first</h3>{ul}'
                      f'{"".join(other(i, s) for i, s in pantry)}</ul>')
     addable = len(on_sale) + sum(1 for s in shopping if not s["sale"] and s.get("match"))
 
