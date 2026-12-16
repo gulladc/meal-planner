@@ -1,108 +1,71 @@
-# Meal Planner
+# Dinner Planner
 
-Weekly meal plans built from what's on sale at your Kroger.
+**Weekly dinners built around what's actually on sale at Kroger, with one combined shopping list and a one-tap add to your Kroger cart.**
 
-## Status
+A personal side project I built and run for my family and a few friends. The live app is passcode-protected, so this page walks through what it does and how it works.
 
-- [x] Validate Kroger API (promo vs. regular price)
-- [x] Validate Spoonacular `findByIngredients`
-- [x] Pipeline design (see Google Doc "On sale recipes app")
-- [x] **Stages 1-3:** `fetch_sales.py` sweeps Kroger, keeps sale items, normalizes, saves to SQLite
-- [x] Claude normalization: specific name (shopping list) + base name (recipe search) + role (main/side/staple)
-- [x] **Stages 4-6:** `make_plan.py` picks dinners (web recipes via Claude, Spoonacular fallback), builds the shopping list -> `meal_plan.md`
-- [x] Compare sale prices per unit (unit price shown on the list; best value per oz/lb, max ~2x the amount needed)
-- [x] Dinner filters: savings, protein, time, foods to avoid (remembered per person)
-- [ ] Household settings (default servings, favorite sites)
-- [x] Basic UI: `planner_app.py` - pick dinners in your browser, get the list + savings
-- [x] Ready to share: passcodes, per-person lists, weekly auto-refresh, feedback box
-- [x] Host it online (Railway)
-- [x] Add the list's sale items to your own Kroger cart
-- [x] Add the non-sale items to the cart too (matched Kroger products)
+<p align="center">
+  <img src="docs/screenshots/1-pick-dinners.jpg" width="24%" alt="This week's dinners: filters and swapping options">
+  <img src="docs/screenshots/2-dinner-options.jpg" width="24%" alt="Dinner option cards showing how much each one saves">
+  <img src="docs/screenshots/3-shopping-list.jpg" width="24%" alt="Shopping list with total savings and Add to Kroger cart">
+  <img src="docs/screenshots/4-list-details.jpg" width="24%" alt="Chosen dinners and on-sale items with sale and regular prices">
+</p>
 
-## Setup (Windows)
+---
 
-1. Install Python 3.10+ from python.org (tick **"Add python.exe to PATH"** in the installer).
-2. Check your keys in `.env` (this folder). No packages to install - standard library only.
+## The problem
 
-## Run
+Meal planning and saving money on groceries are usually separate chores. You pick recipes and then hope something is on sale, or you browse the weekly ad and then try to work out what to cook. I wanted to start from the sales: look at what's discounted this week, suggest real dinners built around those items, and hand back a shopping list that's ready to order.
 
-Open a terminal in this folder (in File Explorer, click the address bar, type `cmd`, press Enter):
+## What it does
 
-```
-python fetch_sales.py
-```
+- **Suggests dinners built around this week's sales.** Each option is built around an on-sale main (chicken, salmon, shrimp and so on) and uses a real recipe from a food site, with its photo, cooking time and source.
+- **Shows what each dinner saves.** Every card shows its sale savings for 4 servings, and the best deals appear first.
+- **Filters to fit the household.** You can filter by minimum savings, protein, cooking time and foods to avoid. Filters are remembered for each person.
+- **Swaps out dinners you don't want.** Tick the ones you like, and *Find new options* searches again for the rest.
+- **Builds one combined shopping list.** The ingredients from every chosen dinner are merged into store quantities and matched to actual Kroger products. On-sale items come first, with sale price, regular price, unit price and end date.
+- **Adds the list to your Kroger cart.** Untick anything already in the pantry and the rest goes into your Kroger cart for delivery. You check out on kroger.com.
+- **Refreshes itself every week.** Kroger's weekly sales start on Wednesday, so the app pulls the new sales and finds new dinners on its own.
 
-Options:
+## How it works
 
 ```
-python fetch_sales.py --terms "chicken breast,salmon"   # sweep just these
-python fetch_sales.py --no-llm                           # keyword rules even if a Claude key is set
+Kroger Products API ──► 1. Sweep & normalize ──► SQLite ──► 2. Find dinners ──► 3. Build the list ──► Kroger Cart API
+   (sale vs. regular)      (Claude)                          (Claude + web       (Claude)
+                                                              search + recipe
+                                                              pages)
 ```
 
-Output goes to `meal_planner.db` (tables `sale_items`, `meal_plans`). Rows with an
-empty `ingredient_name` are prepared/non-cooking products to skip during recipe matching.
-To browse it, use DB Browser for SQLite (sqlitebrowser.org).
+**1. Find what's on sale.** `fetch_sales.py` searches the Kroger Products API across about 20 ingredient terms and keeps only items whose promo price is below the regular price. It also drops anything the local delivery hub can't bring. Claude then normalizes each product into three things: a specific name for the shopping list ("boneless skinless chicken thighs"), a base ingredient for recipe search ("chicken thighs"), and a role (main, side or staple). Pre-made items like rotisserie chicken, marinated fish and sauces are filtered out. Everything is saved to SQLite.
 
-Then pick your dinners in the browser (recommended):
+**2. Find real dinners.** `make_plan.py` ranks the on-sale mains by how much a typical dinner would save. Claude, using its web search tool, then finds actual recipe pages that use each main. The app reads each page's structured recipe data (schema.org JSON-LD) to get the photo, time, servings and ingredients. It skips recipes that break the household's filters or swap in a canned or pre-cooked version of the main. Sites that block automated reading are respected: the app skips them and remembers to avoid them next time. If a slot still can't be filled, Spoonacular is the backup source.
 
-```
-python planner_app.py              # opens http://localhost:8765
-python planner_app.py --options 10
-```
+**3. Build the list.** Claude merges the ingredients from all chosen dinners into a store-quantity shopping list. It matches each line to a sale product, choosing the lowest unit price without buying more than about 2x what's needed. Items that aren't on sale are matched to plain Kroger products, so the whole list can go into the cart.
 
-It shows about 8 dinner options with photos (up to 2 per on-sale main). Tick the ones
-you want, set servings, click **Build my list**: you get the shopping list and how much
-the sales save you, with a Print button. Options are saved and reused until you run
-`fetch_sales.py` again; **Find new options** searches again (a few cents). Close it with
-Ctrl+C in the terminal.
+**4. Order it.** Each person signs in to Kroger once (OAuth). After that, the ticked lines go straight into their Kroger cart for delivery.
 
-### Sharing with friends and family
+### The web app
 
-Everyone sees the same weekly dinner options, but each person's picks and shopping list
-are their own (the browser remembers them for 90 days). Settings, in `.env` or the
-hosting service's settings:
+`planner_app.py` is a small web app that runs on [Railway](https://railway.app):
 
-| Setting | What it does |
-|---|---|
-| `PLANNER_PASSCODE` | Passcode you give friends/family |
-| `PLANNER_ADMIN_PASSCODE` | Your passcode - also shows **Find new options** and **Read feedback** |
-| `PLANNER_DAILY_SEARCHES` | "Find new options" searches per person per day (default 3; you're unlimited) |
-| `PLANNER_DAILY_BUILDS` | Lists one person can build per day (default 15; you're unlimited) |
-| `PLANNER_AUTO_UPDATE=1` | Refresh sales and options by itself every Wednesday (automatic on Railway) |
-| `HOST=0.0.0.0` | Needed on a hosting service (automatic on Railway) |
-| `KROGER_REDIRECT_URI` | Turns on **Add to my Kroger cart**: this site's address + `/kroger/callback`, also registered on your app at developer.kroger.com |
-| `MEAL_PLANNER_DB` | Where the database lives (on Railway: the attached volume, automatically) |
+- **Shared and personal.** Everyone sees the same weekly dinner options, but each person's picks, filters, shopping list and Kroger sign-in belong to them.
+- **Access control.** There are separate passcodes for family and for the admin, daily limits on searches and list builds, and a feedback box on every page.
+- **Weekly refresh.** A background job picks up the new sales every Wednesday and finds new dinners. No restart is needed.
 
-Without passcodes the page is open to anyone who can reach it - fine at home, not for
-a shared link. Each list costs about 1-2 cents of Claude; the weekly search about 10-20
-cents, once for everyone. Testers can send feedback from a box at the bottom of each page.
+## Design choices
 
-Hosting: the start command is `python planner_app.py --no-browser` (also in `Procfile`).
-No packages to install. `weekly_update.py` does the weekly refresh by hand.
+- **Standard library only.** No packages to install: the web server, HTTP calls and SQLite all use Python's standard library. Setup stays trivial and there's almost nothing to break or keep updated.
+- **The LLM handles the fuzzy parts.** Claude does what rules can't do well: naming products, choosing recipes and merging ingredient lists. Plain code handles prices, unit math, filters and the cart.
+- **Cheap to run.** A shopping list costs about 1–2 cents of Claude usage. The weekly dinner search costs about 10–20 cents, once for everyone.
+- **Real recipes over a recipe database.** I started with Spoonacular, but its catalog came almost entirely from one source and showed the same placeholder cooking time on every recipe. Finding real recipe pages on the web gave much better dinners.
+- **Built around a real household.** It was built and tested on my family's actual weekly shopping, and friends who use it send feedback.
 
+## Tech stack
 
-```
-python make_plan.py                          # 5 dinners, 4 servings
-python make_plan.py --dinners 4 --servings 2
-python make_plan.py --source spoonacular     # old recipe source
-```
+Python (standard library) · SQLite · Claude API (Haiku, with web search) · Kroger Products, Locations and Cart APIs (OAuth 2.0) · Spoonacular (fallback) · Railway
 
-It writes `meal_plan.md` (dinners with photos and links, then the shopping list, sale
-items first) and saves the plan in `meal_plans`. Open it in VS Code's Markdown preview
-(Ctrl+Shift+V) to see the pictures.
+Built with [Claude Code](https://www.anthropic.com/claude-code) as my engineering partner. I handled the product direction, specs and testing.
 
-How dinners are chosen: Claude looks at the on-sale **mains** (raw meat/fish, best deals
-first) and **sides**, picks one dinner per main, and web-searches real recipe pages
-(Allrecipes, Serious Eats, food blogs...). The script reads each page's recipe card for
-the photo, cooking time and ingredients; pages that won't load, or that use pre-cooked
-or canned versions of the main, are skipped for a backup. Sites that block automated
-reading are remembered and avoided next time. Costs a few cents of Claude web search
-per run. If a dinner still can't be found, Spoonacular fills the gap (~10-15 points;
-free tier: 50/day).
+## Running it yourself
 
-## Normalization
-
-- **Keyword rules (default):** ingredient = the search term, unless the description contains
-  words like deli, rotisserie, breaded, sauce, soup. Fast, free, a bit coarse.
-- **Claude (optional):** set `ANTHROPIC_API_KEY` in `.env`. Gives finer names
-  ("penne pasta" vs. "pasta") and better filtering. ~1-2 calls per weekly run.
+See [docs/SETUP.md](docs/SETUP.md) for setup, configuration and commands. You'll need your own Kroger developer app and API keys.
